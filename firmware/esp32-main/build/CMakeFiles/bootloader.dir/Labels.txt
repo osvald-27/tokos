@@ -1,0 +1,13 @@
+# Target labels
+ bootloader
+# Source files and their labels
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/CMakeFiles/bootloader
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/CMakeFiles/bootloader.rule
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/CMakeFiles/bootloader-complete.rule
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/bootloader-prefix/src/bootloader-stamp/bootloader-build.rule
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/bootloader-prefix/src/bootloader-stamp/bootloader-configure.rule
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/bootloader-prefix/src/bootloader-stamp/bootloader-download.rule
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/bootloader-prefix/src/bootloader-stamp/bootloader-install.rule
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/bootloader-prefix/src/bootloader-stamp/bootloader-mkdir.rule
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/bootloader-prefix/src/bootloader-stamp/bootloader-patch.rule
+/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/bootloader-prefix/src/bootloader-stamp/bootloader-update.rule

@@ -1,0 +1,6 @@
+-Wno-frame-address
+-mlongcalls
+-fno-builtin-memcpy
+-fno-builtin-memset
+-fno-builtin-bzero
+"-specs=/home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/specs/picolibc.specs"

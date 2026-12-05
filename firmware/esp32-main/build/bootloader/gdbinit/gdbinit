@@ -1,0 +1,2 @@
+source /home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/bootloader/gdbinit/symbols
+source /home/oswald/Projects/Development/Huawei/tdp/tokos/firmware/esp32-main/build/bootloader/gdbinit/connect
