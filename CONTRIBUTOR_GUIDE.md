@@ -1,152 +1,122 @@
 # Tokos Contributor Guide & Architecture Blueprint
 
-Welcome to **Tokos**. This repository is organized as a **contract-first, multi-layer IoT and cyber-physical monorepo** designed to connect embedded hardware, edge AI vision, cloud services, web dashboards, and ROS 2 digital-twin simulations under a single source of truth.
+Welcome to **Tokos**. This repository is a **contract-first, multi-layer IoT and cyber-physical monorepo** that brings together embedded firmware, edge AI vision, cloud services, a web dashboard, and ROS 2 digital-twin simulations in one place.
 
-This guide explains **why** the repository is structured this way and **where** your code belongs.
+This guide explains **why** the repository is laid out this way, **where** new code belongs, and **how** to build and flash firmware without cluttering Git.
 
 ---
 
-## 1. Architectural Philosophy: Why This Structure?
+## 1. How We Build Things (Core Rules)
 
 ### Contract-First Development (`contracts/`)
-In a system spanning C/C++ microcontrollers (ESP32, Arduino Uno), Python/C++ ROS 2 nodes, and TypeScript/Node.js cloud/web apps, integration bugs usually happen at the boundaries.
-* **Defense:** By isolating OpenAPI specs, JSON schemas, enums, and wire protocols in `contracts/`, hardware and software teams can work in parallel without blocking each other.
-* **Rule:** Never hardcode payload structures or status codes in `apps/`, `firmware/`, or `simulation/`. Define them in `contracts/` first, then generate or validate against them.
+In a system spanning C/C++ microcontrollers (ESP32, Arduino Uno), Python/C++ ROS 2 nodes, and TypeScript/Node.js apps, integration bugs almost always happen at the boundaries.
+* **Define shapes first:** Put OpenAPI specs, JSON schemas, enums, and wire protocols in `contracts/` before writing implementation code so hardware and software contributors can work in parallel.
+* **No magic strings or hardcoded structs:** Never duplicate payload definitions or status codes across `apps/`, `firmware/`, or `simulation/`. Generate or validate them from `contracts/`.
 
 ### Hardware-to-Cloud Separation of Concerns
-* **Real-time determinism (`firmware/uno-controller/`)** is strictly isolated from **network/supervisor logic (`firmware/esp32-main/`)** and **computer vision (`firmware/esp32-vision/`)**. If Wi-Fi drops or vision processing lags, motion and thermal safety on the Uno remain uninterrupted.
-* **Clean Architecture (`apps/cloud-server/`)** separates core business rules (`domain/`) from database/MQTT drivers (`infrastructure/`) and HTTP/WebSocket handlers (`interfaces/`), making business logic testable without spinning up brokers or databases.
+* **Deterministic real-time control (`firmware/uno-controller/`)** stays strictly isolated from **network/supervisor logic (`firmware/esp32-main/`)** and **computer vision (`firmware/esp32-vision/`)**. If Wi-Fi drops or image evaluation slows down, motion and thermal safety on the Uno keep running uninterrupted.
+* **Clean Architecture (`apps/cloud-server/`)** separates core business rules (`domain/`) from database/MQTT drivers (`infrastructure/`) and HTTP/WebSocket handlers (`interfaces/`), keeping business logic testable without spinning up brokers or databases.
 
 ### Digital Twin & Hardware-in-the-Loop (`simulation/`)
-* **Defense:** Having `simulation/` mirror the exact nodes of the physical hardware (`controller_emulator`, `sensor_emulator`, `vision_emulator`) allows contributors to test cloud commands, UI streams, and `fault_injector` edge cases safely in Gazebo/ROS 2 before flashing physical boards.
+* Because `simulation/` mirrors our physical hardware nodes (`controller_emulator`, `sensor_emulator`, `vision_emulator`), contributors can test cloud commands, UI streams, and `fault_injector` edge cases in Gazebo/ROS 2 before touching physical boards.
 
 ---
 
-## 2. Directory-by-Directory Guide (How to Fill It)
+## 2. Firmware Build & Toolchain Workflow (`Makefile` & `bin/`)
+
+To keep our source directories clean and avoid committing hundreds of megabytes of CMake/Ninja build artifacts, all firmware builds run through the root `Makefile` and output out-of-source into `./bin/`.
+
+### Getting Started
+
+1. **One-time ESP-IDF setup (skip if you already have ESP-IDF `v6.1` installed):**
+   ```bash
+   make setup-idf
+   ```
+   This runs `tools/development/setup-idf.sh` to install system dependencies, clone ESP-IDF `v6.1`, and set up the `esp32` and `esp32s3` toolchains.
+
+2. **Compile firmware (no manual `export.sh` activation needed):**
+   The `Makefile` automatically loads your ESP-IDF environment in the background whenever you run a target:
+   ```bash
+   make main-build     # Compiles firmware/esp32-main -> ./bin/esp32-main
+   make vision-build   # Compiles firmware/esp32-vision -> ./bin/esp32-vision
+   make                # Builds all firmware targets
+   ```
+
+3. **Flash, monitor, and configure:**
+   ```bash
+   make main-flash PORT=/dev/ttyUSB0     # Flash and open serial monitor (PORT is optional)
+   make main-monitor PORT=/dev/ttyUSB0   # Open serial monitor only
+   make main-menuconfig                  # Edit Kconfig and save overrides to sdkconfig.defaults
+   make clean                            # Delete ./bin/ for a clean rebuild
+   ```
+   Run `make help` anytime to see every available command.
+
+### Keeping Git Clean
+* **Never commit `./bin/` or `build/`:** All compiled `.bin`, `.elf`, and Ninja files live in `./bin/`, which is ignored by `.gitignore`.
+* **Commit `sdkconfig.defaults`, not `sdkconfig`:** Whenever you change settings in `make main-menuconfig` or `make vision-menuconfig`, `idf.py save-defconfig` writes only your customized overrides to `sdkconfig.defaults`. Commit `sdkconfig.defaults` and leave the full generated `sdkconfig` untracked.
+
+---
+
+## 3. Directory Map (Where Your Code Goes)
 
 ### Root Files
-* `README.md`: High-level project vision, quick-start setup, and links to architecture docs.
-* `.env.example`: Template of all required environment variables (broker URLs, DB credentials, API keys). Copy to `.env` locally; never commit real secrets.
-* `.gitignore`: Configured to exclude build artifacts across all stacks (`node_modules/`, `build/`, `sdkconfig`, `install/`, `log/`, `.env`).
+* `Makefile`: Standard entry point for building, flashing, and configuring firmware into `./bin/`.
+* `CONTRIBUTOR_GUIDE.md`: This architecture and workflow reference.
+* `.gitignore`: Configured to exclude build outputs and local secrets across all stacks (`bin/`, `build/`, `sdkconfig`, `node_modules/`, `install/`, `log/`, `.env`).
 
 ---
 
 ### `docs/` — Engineering & Architecture Knowledge Base
-* **`docs/architecture/`**: High-level system design.
-  * `system-overview.md`: End-to-end data flow from printer hardware to user browser.
-  * `five-layer-architecture.md`: Breakdown of Physical, Edge/Control, Gateway/Supervisor, Cloud/Application, and Presentation layers.
-  * `deployment-architecture.md`: Production topology (Vercel, Docker containers, MQTT brokers, cloud databases).
-* **`docs/interfaces/`**: Human-readable explanations of boundaries.
-  * `api-contracts.md`: REST/WebSocket usage guides and authentication flows.
-  * `device-protocols.md`: Framing, baud rates, retries, and heartbeats between ESP32 ↔ Uno and ESP32 ↔ Cloud.
-  * `hardware-interfaces.md`: Pinouts, UART/SPI/I2C wiring diagrams, sensor specs, and power budgets.
-* **`docs/decisions/`**:
-  * `decision-register.md`: Architecture Decision Records (ADRs). Whenever you choose a major library, protocol, or hardware trade-off, log *Context, Decision, and Consequences* here.
+* **`docs/architecture/`**: High-level system design (`system-overview.md`, `five-layer-architecture.md`, `deployment-architecture.md`).
+* **`docs/interfaces/`**: Human-readable boundary guides (`api-contracts.md`, `device-protocols.md`, `hardware-interfaces.md` for pinouts, UART/SPI/I2C wiring, and power budgets).
+* **`docs/decisions/`**: Architecture Decision Records (`decision-register.md`). Log *Context, Decision, and Consequences* whenever you make a major library, protocol, or hardware trade-off.
 
 ---
 
 ### `contracts/` — The Single Source of Truth
-* **`contracts/api/openapi.yaml`**: Full REST API specification for `cloud-server` and `web-client`.
-* **`contracts/schemas/`**: JSON Schema definitions for cross-layer payloads:
-  * `telemetry.schema.json`: Periodic sensor/fan/thermal readings streamed from edge to cloud.
-  * `printer-status.schema.json`: Current state machine snapshot of the printer.
-  * `print-job.schema.json`: Job metadata, file references, and progress metrics.
-  * `command.schema.json` & `acknowledgement.schema.json`: Request/response envelopes for remote actions (pause, abort, set temp).
-* **`contracts/enums/`**: Shared constants (`printer-status.yaml`, `thermal-level.yaml`, `fan-level.yaml`, `shape-formation.yaml`) used to generate matching types in C headers and TypeScript enums.
-* **`contracts/protocols/`**: Wire-level specifications (byte layouts, protobuf/cbor/JSON framing, topic hierarchies) split by link:
-  * `cloud-edge/`: MQTT/WebSocket topics and QoS rules.
-  * `esp32-uno/`: Serial/UART command framing and checksum rules.
-  * `esp32-vision/`: Inter-chip protocol for frame triggers and shape-evaluation results.
+* **`contracts/api/`**: REST API specifications (`openapi.yaml`) shared between `cloud-server` and `web-client`.
+* **`contracts/schemas/`**: JSON Schema definitions for telemetry, printer status, print jobs, commands, and acknowledgements.
+* **`contracts/enums/`**: Shared constants (`printer-status`, `thermal-level`, `fan-level`, `shape-formation`) used to generate matching C headers and TypeScript enums.
+* **`contracts/protocols/`**: Wire-level framing, topic hierarchies, and checksum rules split by link (`cloud-edge/`, `esp32-uno/`, `esp32-vision/`).
 
 ---
 
 ### `apps/` — Cloud Backend & User Frontend
 
+#### `apps/cloud-server/` (Clean Architecture Backend)
+* `src/domain/`: Pure business entities, value objects, and domain rules (`auth/`, `printer/`, `print-job/`, `health/`, `telemetry/`). **Keep this free of external framework imports.**
+* `src/application/`: Use cases and orchestration logic (e.g., starting a print job, processing telemetry, triggering thermal alerts).
+* `src/infrastructure/`: Concrete adapters (`device-gateway/`, `messaging/`, `persistence/`, `security/`, `storage/`).
+* `src/interfaces/`: Inbound entry points (`http/`, `streams/`, `workers/`).
+* `tests/`: Unit and integration tests.
+
 #### `apps/web-client/` (Frontend Dashboard)
 * `src/app/`: App entry point, routing, global providers, and layout shells.
-* `src/features/`: Vertical feature slices (`auth/`, `printer/`, `print-job/`, `health/`). Keep feature-specific hooks, state, and sub-components inside their own domain folder.
+* `src/features/`: Vertical feature slices (`auth/`, `health/`, `printer/`, `print-job/`). Keep feature-specific hooks, state, and sub-components inside their own domain folder.
 * `src/components/`: Reusable, domain-agnostic UI primitives (buttons, modals, charts, status badges).
-* `src/services/`: Typed HTTP API clients generated or built from `contracts/api/openapi.yaml`.
+* `src/services/`: Typed HTTP API clients built against `contracts/api/`.
 * `src/streams/`: WebSocket / Server-Sent Events (SSE) listeners for live telemetry and camera alerts.
 * `tests/`: Component and end-to-end UI tests.
 
-#### `apps/cloud-server/` (Clean Architecture Backend)
-* `src/domain/`: Pure business entities, value objects, and domain rules (`auth/`, `printer/`, `print-job/`, `health/`, `telemetry/`). **Zero external framework imports allowed here.**
-* `src/application/`: Use cases and orchestration logic (e.g., `StartPrintJob`, `ProcessTelemetryReading`, `TriggerThermalAlert`).
-* `src/infrastructure/`: Concrete adapters for external systems:
-  * `persistence/`: Database repositories, migrations, and ORM models.
-  * `device-gateway/`: MQTT broker client/handlers communicating with `esp32-main`.
-  * `messaging/`: Internal event bus or job queues.
-  * `storage/`: Object storage adapters (S3/MinIO) for print files and vision snapshots.
-  * `security/`: JWT verification, password hashing, and device certificate validation.
-* `src/interfaces/`: Inbound entry points:
-  * `http/`: REST controllers, route definitions, and request validation middleware.
-  * `streams/`: WebSocket gateways pushing real-time telemetry to `web-client`.
-  * `workers/`: Background cron jobs and async queue consumers.
-* `tests/`: Unit tests (domain/application) and integration tests (interfaces/infrastructure).
+---
+
+### `firmware/` — Embedded Hardware Targets
+* **`firmware/esp32-main/`**: Edge gateway and supervisor (`components/fan_monitor`, `fault_manager`, `network_manager`, `printer_interface`, `supervisor`, `telemetry`, `thermal_sensors`).
+* **`firmware/esp32-vision/`**: Edge camera capture and print-defect/shape evaluation (`components/camera_driver`, `image_capture`, `shape_evaluator`).
+* **`firmware/uno-controller/`**: Deterministic motion and thermal loop (`src/communication`, `controller`, `motion`, `thermal`, and `tests/`).
 
 ---
 
-### `firmware/` — Embedded & Edge Software
-
-#### `firmware/esp32-main/` (ESP-IDF Edge Supervisor)
-* `main/app_main.c`: Boot sequence, FreeRTOS task initialization, and dependency wiring.
-* `components/`: Modular ESP-IDF components (each with its own `CMakeLists.txt`, `include/`, and `src/`):
-  * `supervisor/`: Top-level edge state machine coordinating sub-components.
-  * `network_manager/`: Wi-Fi provisioning, reconnection backoff, and TLS/MQTT client management.
-  * `printer_interface/`: UART driver implementing `contracts/protocols/esp32-uno/`.
-  * `thermal_sensors/` & `fan_monitor/`: Local ambient/enclosure sensor polling and tachometer RPM monitoring.
-  * `telemetry/`: Payload batching and serialization matching `telemetry.schema.json`.
-  * `fault_manager/`: Local safety watchdogs, emergency stop triggers, and offline fault buffering.
-* `CMakeLists.txt` & `sdkconfig.defaults`: Top-level ESP-IDF build configuration and default partition/RTOS settings.
-
-#### `firmware/esp32-vision/` (ESP-IDF / Edge AI Camera Node)
-* `main/`: Vision node entry point and task loop.
-* `components/`:
-  * `camera_driver/`: OV2640/OV5640 hardware initialization and DMA frame buffer management.
-  * `image_capture/`: Frame preprocessing, lighting normalization, and snapshot storage.
-  * `shape_evaluator/`: Defect detection / print-quality inference outputting `shape-formation.yaml` states.
-
-#### `firmware/uno-controller/` (Real-Time Motion & Thermal Firmware)
-* `src/controller/`: Main control loop, G-code/command parser, and state execution.
-* `src/motion/`: Stepper motor pulse generation, acceleration profiles, and endstop homing.
-* `src/thermal/`: PID heating loops, thermistor ADC reading, and thermal runaway protection.
-* `src/communication/`: Lightweight serial framing parser talking to `esp32-main`.
-* `tests/`: Host-based unit tests (e.g., Unity/PlatformIO native tests) for kinematics and PID math.
+### `simulation/` — Gazebo & ROS 2 Digital Twin
+* **`simulation/gazebo/`**: Bridge configs (`config/ros_gz_bridge.yaml`), launch files (`launch/`), printer URDF/SDF models (`models/tokos_printer/`), and lab environments (`worlds/tokos_lab.sdf`).
+* **`simulation/ros2_ws/src/`**: ROS 2 packages mirroring physical subsystems (`controller_emulator`, `fault_injector`, `printer_description`, `printer_plant`, `sensor_emulator`, `vision_emulator`).
+* **`simulation/scenarios/` & `simulation/tests/`**: Automated fault scenarios and hardware-in-the-loop verification suites.
 
 ---
 
-### `simulation/` — Digital Twin & Automated Verification
-* `ros2_ws/src/`: ROS 2 packages mirroring physical subsystems:
-  * `printer_description/`: URDF/Xacro kinematic models and meshes.
-  * `printer_plant/`: Physics and thermal dynamics simulation of the printer bed/extruder.
-  * `controller_emulator/`, `sensor_emulator/`, `vision_emulator/`: Software nodes mimicking real firmware interfaces over ROS topics/serial bridges.
-  * `fault_injector/`: Chaos-testing node to simulate thermistor disconnects, fan stalls, or print spaghetti.
-* `gazebo/`: World files (`worlds/`) and 3D assets (`models/`) for visual simulation.
-* `scenarios/`: YAML/Python test definitions (e.g., *"Normal 2-hour print"*, *"Sudden fan failure at layer 10"*).
-* `tests/`: Automated CI simulation test suites verifying system recovery and cloud alerting.
-
----
-
-### `tools/` & `infra/` — Developer Experience & Operations
+### `infra/` & `tools/` — Deployment & Developer Tooling
+* **`infra/`**: CI pipelines (`ci/`), container definitions (`docker/`), observability configs (`monitoring/`), and frontend deployment settings (`vercel/`).
 * **`tools/`**:
-  * `code-generation/`: Scripts that read `contracts/` and auto-generate TypeScript interfaces, Python Pydantic models, and C header structs.
-  * `protocol-testing/`: CLI simulators to send mock serial frames or MQTT packets without full hardware.
-  * `development/`: One-command bootstrap scripts, linters, and serial log formatters.
-* **`infra/`**:
-  * `docker/`: `Dockerfile`s and `docker-compose.yml` for local cloud-server, MQTT broker, and database stacks.
-  * `ci/`: GitHub Actions / GitLab CI pipelines running firmware builds, ROS tests, and schema checks.
-  * `vercel/`: Deployment configuration and edge routing rules for `apps/web-client`.
-  * `monitoring/`: Prometheus/Grafana dashboards, log aggregation configs, and alert rules.
-
----
-
-## 3. Contributor Workflow Rules
-
-1. **Start at the Contract:** If your feature changes data sent between components, open a PR modifying `contracts/` first.
-2. **Run Codegen:** Run the scripts in `tools/code-generation/` so `apps/`, `firmware/`, and `simulation/` stay in sync.
-3. **Respect Layer Boundaries:**
-   * Do not import `infrastructure/` inside `apps/cloud-server/src/domain/`.
-   * Do not put Wi-Fi/MQTT logic inside `firmware/uno-controller/`.
-4. **Test in Simulation:** Any change to `fault_manager` or `shape_evaluator` logic must include a corresponding test case in `simulation/scenarios/`.
-5. **Document Decisions:** Update `docs/decisions/decision-register.md` for any non-trivial architectural change.
+  * `tools/code-generation/`: Scripts that generate C headers and TypeScript types from `contracts/`.
+  * `tools/development/`: Local environment setup scripts (including `setup-idf.sh`).
+  * `tools/protocol-testing/`: CLI scripts and mock packet generators for testing serial and MQTT links.
