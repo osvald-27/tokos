@@ -1,0 +1,35 @@
+# --- Custom Build & Runtime Outputs ---
+/bin/
+build/
+dist/
+out/
+
+# --- ESP-IDF (esp32-main, esp32-vision) ---
+firmware/**/build/
+firmware/**/sdkconfig
+firmware/**/sdkconfig.old
+firmware/**/managed_components/
+
+# --- Arduino / PlatformIO (uno-controller) ---
+.pio/
+*.hex
+*.elf
+*.bin
+
+# --- ROS 2 / Gazebo (simulation/ros2_ws) ---
+simulation/ros2_ws/build/
+simulation/ros2_ws/install/
+simulation/ros2_ws/log/
+
+# --- Node / Cloud / Web ---
+node_modules/
+.next/
+.vercel/
+.env
+.env.local
+
+# --- Python / Tooling ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
