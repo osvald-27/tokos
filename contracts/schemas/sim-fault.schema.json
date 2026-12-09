@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SimFaultCommand",
+  "description": "Published on /tokos/fault/cmd as a JSON string. Simulation only.",
+  "type": "object",
+  "required": ["fault", "active"],
+  "properties": {
+    "fault": {
+      "type": "string",
+      "enum": [
+        "THERMISTOR_OPEN_HOTEND", "THERMISTOR_OPEN_BED", "THERMISTOR_SHORT_HOTEND",
+        "FAN_TACH_LOST", "FAN_STALL", "HEATER_FAIL_HOTEND", "HEATER_FAIL_BED",
+        "HEATER_STUCK_ON_HOTEND"
+      ]
+    },
+    "active": { "type": "boolean" }
+  },
+  "additionalProperties": false
+}

@@ -33,3 +33,6 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+# --- Local AI Scratch ---
+to_gemini/

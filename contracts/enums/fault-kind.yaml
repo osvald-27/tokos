@@ -1,0 +1,12 @@
+name: FaultKind
+description: Faults the simulator can inject. Simulation only. Real hardware never sends these.
+wire: string
+values:
+  - {name: THERMISTOR_OPEN_HOTEND,   owner: sensor_emulator, meaning: Hotend thermistor wire broken}
+  - {name: THERMISTOR_OPEN_BED,      owner: sensor_emulator, meaning: Bed thermistor wire broken}
+  - {name: THERMISTOR_SHORT_HOTEND,  owner: sensor_emulator, meaning: Hotend thermistor shorted}
+  - {name: FAN_TACH_LOST,            owner: sensor_emulator, meaning: Tach signal lost while the fan still spins}
+  - {name: FAN_STALL,                owner: printer_plant,   meaning: Fan physically stops}
+  - {name: HEATER_FAIL_HOTEND,       owner: printer_plant,   meaning: Hotend heater gives no heat}
+  - {name: HEATER_FAIL_BED,          owner: printer_plant,   meaning: Bed heater gives no heat}
+  - {name: HEATER_STUCK_ON_HOTEND,   owner: printer_plant,   meaning: Hotend heater is stuck at full power}

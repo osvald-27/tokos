@@ -1,0 +1,16 @@
+name: PrinterStatus
+description: Printer state shown to the user. Computed by the server from the shared flag word.
+wire: string
+values:
+  - {name: OFF,       meaning: Powered down}
+  - {name: H_CHECK,   meaning: Startup health check running}
+  - {name: IDLE,      meaning: Ready, no job}
+  - {name: INIT,      meaning: Job accepted, initialising}
+  - {name: PRINTING,  meaning: UNO confirmed execution}
+  - {name: PAUSED,    meaning: Execution intentionally suspended}
+  - {name: FAULT,     meaning: A qualifying fault is active}
+  - {name: COMPLETED, meaning: UNO confirmed completion}
+  - {name: FAILED,    meaning: Startup or job failed}
+  - {name: CANCELED,  meaning: UNO confirmed cancellation}
+  - {name: OFFLINE,   meaning: Server side only. Printer not heard from}
+  - {name: UNKNOWN,   meaning: Server side only. Never known}

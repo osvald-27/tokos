@@ -1,0 +1,18 @@
+services:
+  sim:
+    build:
+      context: ../..
+      dockerfile: infra/docker/sim.Dockerfile
+    image: tokos-sim
+    volumes:
+      - ../..:/tokos
+      - /tmp/.X11-unix:/tmp/.X11-unix
+    environment:
+      - DISPLAY=${DISPLAY}
+      - TOKOS_ROOT=/tokos
+      - LIBGL_ALWAYS_SOFTWARE=1
+    network_mode: host
+    devices:
+      - /dev/dri:/dev/dri
+    stdin_open: true
+    tty: true
