@@ -36,3 +36,4 @@ venv/
 
 # --- Local AI Scratch ---
 to_gemini/
+core.*
