@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tokos.invalid/schemas/telemetry.schema.json",
+  "title": "Telemetry",
+  "description": "Printer to cloud, periodic. Published on tokos/<device_id>/telemetry. A null number means the sensor is invalid.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "type": "object",
+      "properties": {
+        "type": { "const": "telemetry" },
+        "payload": {
+          "type": "object",
+          "required": ["flags", "hotend", "bed", "fan", "uptime_s"],
+          "properties": {
+            "flags": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "hotend": { "$ref": "#/$defs/thermal" },
+            "bed": { "$ref": "#/$defs/thermal" },
+            "fan": {
+              "type": "object",
+              "required": ["level", "rpm"],
+              "properties": {
+                "level": { "type": "string", "enum": ["H", "N", "L", "U"] },
+                "rpm": { "type": ["number", "null"], "minimum": 0 },
+                "commanded_pwm": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+              },
+              "additionalProperties": false
+            },
+            "ambient_c": { "type": ["number", "null"] },
+            "uptime_s": { "type": "integer", "minimum": 0 },
+            "wifi_rssi_dbm": { "type": ["integer", "null"] },
+            "job": {
+              "type": "object",
+              "required": ["job_id", "lines_acked", "lines_total"],
+              "properties": {
+                "job_id": { "type": "string", "format": "uuid" },
+                "lines_acked": { "type": "integer", "minimum": 0 },
+                "lines_total": { "type": "integer", "minimum": 1 }
+              },
+              "additionalProperties": false
+            },
+            "health": {
+              "type": "object",
+              "description": "Internal HealthState per component",
+              "properties": {
+                "hotend": { "type": "string", "enum": ["HEALTHY", "MIN_D", "MAX_D", "UNHEALTHY"] },
+                "bed": { "type": "string", "enum": ["HEALTHY", "MIN_D", "MAX_D", "UNHEALTHY"] },
+                "fan": { "type": "string", "enum": ["HEALTHY", "MIN_D", "MAX_D", "UNHEALTHY"] }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "thermal": {
+      "type": "object",
+      "required": ["level", "temp_c"],
+      "properties": {
+        "level": { "type": "string", "enum": ["H", "N", "L", "U"] },
+        "temp_c": { "type": ["number", "null"] },
+        "target_c": { "type": ["number", "null"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tokos.invalid/schemas/printer-status.schema.json",
+  "title": "PrinterStatus",
+  "description": "Server to client snapshot of one printer. Status is computed from flags by the function in contracts/enums/printer-flags.yaml.",
+  "type": "object",
+  "required": ["printer_id", "status", "flags", "updated_at"],
+  "properties": {
+    "printer_id": { "type": "string" },
+    "status": { "type": "string", "enum": ["OFF", "H_CHECK", "IDLE", "INIT", "PRINTING", "PAUSED", "FAULT", "COMPLETED", "FAILED", "CANCELED", "OFFLINE", "UNKNOWN"] },
+    "last_known_status": { "type": "string", "enum": ["OFF", "H_CHECK", "IDLE", "INIT", "PRINTING", "PAUSED", "FAULT", "COMPLETED", "FAILED", "CANCELED", "OFFLINE", "UNKNOWN"], "description": "Set when status is OFFLINE. A printing printer keeps printing when the network drops." },
+    "flags": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "updated_at": { "type": "integer", "description": "Server time in UTC milliseconds of the last message from the printer" },
+    "job_id": { "type": ["string", "null"], "format": "uuid" },
+    "progress_percent": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+    "hotend": { "type": "string", "enum": ["H", "N", "L", "U"] },
+    "bed": { "type": "string", "enum": ["H", "N", "L", "U"] },
+    "fan": { "type": "string", "enum": ["H", "N", "L", "U"] },
+    "shape": { "type": "string", "enum": ["S", "M", "U"] },
+    "end_reason": { "type": ["string", "null"], "enum": ["COMPLETED", "STOPPED", "MALFORMED", "FAULT", "PRINTER_OFFLINE", "AUTH_LOST", "SERVER_SHUTDOWN", "CLIENT_CLOSED", null] }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tokos.invalid/schemas/fault-event.schema.json",
+  "title": "FaultEvent",
+  "description": "Printer to cloud. Published on tokos/<device_id>/event. Faults are handled locally first and reported after.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "type": "object",
+      "properties": {
+        "type": { "const": "fault" },
+        "payload": {
+          "type": "object",
+          "required": ["fault_id", "source", "severity", "code", "active"],
+          "properties": {
+            "fault_id": { "type": "string", "format": "uuid" },
+            "source": { "type": "string", "enum": ["thermal_hotend", "thermal_bed", "fan", "motion", "uno_link", "cam_link", "network", "power", "safety_chain", "vision"], "x-local": true },
+            "severity": { "type": "string", "enum": ["INFO", "WARNING", "RECOVERABLE", "CRITICAL"] },
+            "health_state": { "type": "string", "enum": ["HEALTHY", "MIN_D", "MAX_D", "UNHEALTHY"] },
+            "code": { "type": "string", "maxLength": 48, "description": "Short stable code such as HEATING_FAILED or MAXTEMP" },
+            "message": { "type": "string", "maxLength": 160 },
+            "active": { "type": "boolean" },
+            "latched": { "type": "boolean" },
+            "job_id": { "type": "string", "format": "uuid" },
+            "flags": { "type": "integer", "minimum": 0, "maximum": 65535 }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}

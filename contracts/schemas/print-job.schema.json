@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tokos.invalid/schemas/print-job.schema.json",
+  "title": "PrintJob",
+  "description": "Server record of one print job.",
+  "type": "object",
+  "required": ["job_id", "printer_id", "owner_user_id", "state", "file", "created_at", "updated_at"],
+  "properties": {
+    "job_id": { "type": "string", "format": "uuid" },
+    "printer_id": { "type": "string" },
+    "owner_user_id": { "type": "string", "format": "uuid" },
+    "state": { "type": "string", "enum": ["CREATED", "UPLOADED", "VALIDATED", "ASSIGNED", "SENT", "ACCEPTED", "RUNNING", "PAUSED", "COMPLETED", "FAILED", "CANCELED", "EXPIRED"] },
+    "file": {
+      "type": "object",
+      "required": ["name", "size_bytes", "sha256"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 255 },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "lines_total": { "type": ["integer", "null"], "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "lines_acked": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "end_reason": { "type": ["string", "null"], "enum": ["COMPLETED", "STOPPED", "MALFORMED", "FAULT", "PRINTER_OFFLINE", "AUTH_LOST", "SERVER_SHUTDOWN", "CLIENT_CLOSED", null] },
+    "idempotency_key": { "type": "string", "format": "uuid" },
+    "created_at": { "type": "integer" },
+    "updated_at": { "type": "integer" }
+  },
+  "additionalProperties": false
+}

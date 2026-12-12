@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tokos.invalid/schemas/progress-event.schema.json",
+  "title": "ProgressEvent",
+  "description": "Data field of each server sent event on the progress stream. The packet carries the absolute percent so a lost or repeated packet cannot corrupt the display.",
+  "type": "object",
+  "required": ["type", "job_id", "seq", "status", "ts"],
+  "properties": {
+    "type": { "type": "string", "enum": ["snapshot", "OK_INCREMENTS_PACKET", "heartbeat", "end"], "x-local": true },
+    "job_id": { "type": "string", "format": "uuid" },
+    "seq": { "type": "integer", "minimum": 0, "description": "Also sent as the SSE id so the client can resume with Last-Event-ID" },
+    "percent": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Steps of 3 while printing. Reaching 100 does not mean completed." },
+    "status": { "type": "string", "enum": ["OFF", "H_CHECK", "IDLE", "INIT", "PRINTING", "PAUSED", "FAULT", "COMPLETED", "FAILED", "CANCELED", "OFFLINE", "UNKNOWN"] },
+    "end_reason": { "type": "string", "enum": ["COMPLETED", "STOPPED", "MALFORMED", "FAULT", "PRINTER_OFFLINE", "AUTH_LOST", "SERVER_SHUTDOWN", "CLIENT_CLOSED"] },
+    "ts": { "type": "integer", "description": "Server time in UTC milliseconds" }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "enum": ["snapshot", "OK_INCREMENTS_PACKET"], "x-local": true } } }, "then": { "required": ["percent"] } },
+    { "if": { "properties": { "type": { "const": "end" } } }, "then": { "required": ["end_reason"] } }
+  ],
+  "additionalProperties": false
+}
