@@ -1,0 +1,21 @@
+name: "AckKind"
+description: How the printer answers a command.
+wire: string
+values:
+  - name: "ACCEPTED"
+    meaning: Validated and will be executed
+  - name: "REJECTED"
+    meaning: Not executed and a reason is given
+  - name: "DONE"
+    meaning: Executed and finished
+  - name: "FAILED"
+    meaning: Started but could not finish and a reason is given
+reject_reasons:
+  - STATE_CONFLICT
+  - EXPIRED
+  - DUPLICATE
+  - BAD_SIGNATURE
+  - UNSUPPORTED
+  - NOT_ALLOWED
+  - BUSY
+  - MALFORMED

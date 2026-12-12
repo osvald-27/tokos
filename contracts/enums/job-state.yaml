@@ -1,0 +1,40 @@
+name: "JobState"
+description: The server view of one print job. Separate from PrinterStatus.
+wire: string
+values:
+  - name: "CREATED"
+    next: [UPLOADED, EXPIRED]
+    meaning: Job record exists
+  - name: "UPLOADED"
+    next: [VALIDATED, FAILED]
+    meaning: File stored
+  - name: "VALIDATED"
+    next: [ASSIGNED, FAILED]
+    meaning: File passed validation
+  - name: "ASSIGNED"
+    next: [SENT, FAILED]
+    meaning: Linked to one printer
+  - name: "SENT"
+    next: [ACCEPTED, FAILED, EXPIRED]
+    meaning: PRINT_START published
+  - name: "ACCEPTED"
+    next: [RUNNING, FAILED, CANCELED]
+    meaning: Printer acknowledged
+  - name: "RUNNING"
+    next: [PAUSED, COMPLETED, FAILED, CANCELED]
+    meaning: Printer is executing
+  - name: "PAUSED"
+    next: [RUNNING, FAILED, CANCELED]
+    meaning: Printer paused
+  - name: "COMPLETED"
+    next: []
+    meaning: Terminal
+  - name: "FAILED"
+    next: []
+    meaning: Terminal
+  - name: "CANCELED"
+    next: []
+    meaning: Terminal
+  - name: "EXPIRED"
+    next: []
+    meaning: Terminal. Never accepted in time.

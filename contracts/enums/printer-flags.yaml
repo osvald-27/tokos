@@ -1,0 +1,33 @@
+name: "PrinterFlags"
+description: 16 bit flag word shared by the ESP32 and the server. PrinterStatus is a pure function of it.
+wire: integer
+values:
+  - {bit: 0, name: POWER_ON, writer: esp32, meaning: Printer powered and ESP32 running}
+  - {bit: 1, name: HCHECK_RUNNING, writer: esp32, meaning: Startup health check in progress}
+  - {bit: 2, name: HCHECK_PASSED, writer: esp32, meaning: Last startup health check passed}
+  - {bit: 3, name: JOB_ACCEPTED, writer: esp32, meaning: A job was accepted and is initialising}
+  - {bit: 4, name: JOB_STARTED, writer: esp32, meaning: UNO confirmed it is executing the job}
+  - {bit: 5, name: PAUSED, writer: esp32, meaning: Execution intentionally suspended}
+  - {bit: 6, name: FAULT, writer: esp32, meaning: A qualifying fault is active}
+  - {bit: 7, name: DONE, writer: esp32, meaning: UNO confirmed completion}
+  - {bit: 8, name: FAILED, writer: esp32, meaning: Startup or job failed}
+  - {bit: 9, name: CANCELED, writer: esp32, meaning: UNO confirmed cancellation}
+  - {bit: 10, name: MALFORMED, writer: esp32, meaning: Camera judged the print malformed}
+  - {bit: 11, name: SAFETY_LATCH, writer: esp32, meaning: Hardware safety chain tripped and seen on a read only input}
+  - {bit: 12, name: UNO_LINK_OK, writer: esp32, meaning: The UNO answers}
+  - {bit: 13, name: CAM_LINK_OK, writer: esp32, meaning: The camera controller answers}
+  - {bit: 14, name: WIFI_UP, writer: esp32, meaning: Associated and has an IP address}
+  - {bit: 15, name: CLOUD_OK, writer: esp32, meaning: Broker or backend answered a probe}
+status_function: |
+  stale (now - last_seen > stale_after)  -> OFFLINE      (server only)
+  not POWER_ON                           -> OFF
+  FAULT or SAFETY_LATCH                  -> FAULT
+  FAILED                                 -> FAILED
+  DONE                                   -> COMPLETED
+  CANCELED                               -> CANCELED
+  PAUSED                                 -> PAUSED
+  JOB_STARTED                            -> PRINTING
+  JOB_ACCEPTED                           -> INIT
+  HCHECK_RUNNING                         -> H_CHECK
+  HCHECK_PASSED                          -> IDLE
+  otherwise                              -> UNKNOWN

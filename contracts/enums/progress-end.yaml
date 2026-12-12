@@ -1,0 +1,28 @@
+name: "ProgressEnd"
+description: The reason a progress stream ends. Every stream must end with exactly one of these.
+wire: string
+values:
+  - name: "COMPLETED"
+    meaning: The printer controller confirmed the job finished
+    status_after: COMPLETED
+  - name: "STOPPED"
+    meaning: The user stopped the print and the controller confirmed
+    status_after: CANCELED
+  - name: "MALFORMED"
+    meaning: The camera judged the print malformed and the print was stopped
+    status_after: FAILED
+  - name: "FAULT"
+    meaning: A fault ended the print
+    status_after: FAULT
+  - name: "PRINTER_OFFLINE"
+    meaning: The server lost the printer and cannot report progress
+    status_after: OFFLINE
+  - name: "AUTH_LOST"
+    meaning: The session expired or the user logged out
+    status_after: unchanged
+  - name: "SERVER_SHUTDOWN"
+    meaning: The server is restarting. The client should reconnect.
+    status_after: unchanged
+  - name: "CLIENT_CLOSED"
+    meaning: The client closed the stream
+    status_after: unchanged

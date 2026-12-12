@@ -1,0 +1,12 @@
+name: "Severity"
+description: How serious a fault event is. Separate from HealthState and PrinterStatus.
+wire: string
+values:
+  - name: "INFO"
+    meaning: Worth recording only
+  - name: "WARNING"
+    meaning: Needs attention and the print may continue
+  - name: "RECOVERABLE"
+    meaning: The print stops or pauses and can resume after recovery
+  - name: "CRITICAL"
+    meaning: Latched. Needs a physical or authorised recovery step.

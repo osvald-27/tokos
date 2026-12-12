@@ -1,0 +1,43 @@
+name: "ErrorCode"
+description: Error codes returned by the client API.
+wire: string
+values:
+  - name: "MALFORMED_REQUEST"
+    http: 400
+    meaning: Body or parameters do not match the schema
+  - name: "NOT_AUTHENTICATED"
+    http: 401
+    meaning: No session or session expired
+  - name: "NOT_AUTHORIZED"
+    http: 403
+    meaning: Logged in but not the owner of this printer
+  - name: "NOT_FOUND"
+    http: 404
+    meaning: Printer or job does not exist or is hidden from this user
+  - name: "STATE_CONFLICT"
+    http: 409
+    meaning: Action not allowed in the current status and the body carries the status
+  - name: "COMMAND_EXPIRED"
+    http: 410
+    meaning: The command waited too long and was dropped
+  - name: "FILE_TOO_LARGE"
+    http: 413
+    meaning: Over the configured size limit
+  - name: "GCODE_INVALID"
+    http: 422
+    meaning: File failed validation and the body carries the first bad line
+  - name: "PRINTER_BUSY"
+    http: 423
+    meaning: Another action is in flight for this printer
+  - name: "RATE_LIMITED"
+    http: 429
+    meaning: Too many attempts and Retry-After is set
+  - name: "DEVICE_ERROR"
+    http: 502
+    meaning: The printer answered with an error
+  - name: "PRINTER_OFFLINE"
+    http: 503
+    meaning: The printer is not reachable
+  - name: "DEVICE_TIMEOUT"
+    http: 504
+    meaning: No answer in time. The outcome is unknown so the client must read the status before retrying.

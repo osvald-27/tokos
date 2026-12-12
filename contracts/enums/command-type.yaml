@@ -1,0 +1,29 @@
+name: "CommandType"
+description: Remote commands the cloud may send to the printer. Anything not listed is rejected.
+wire: string
+status: PROPOSED. The allowed_in_status lists are the table the edge command validator uses.
+values:
+  - name: "PRINT_START"
+    allowed_in_status: [IDLE]
+    meaning: Accept a job and fetch its gcode
+  - name: "STOP"
+    allowed_in_status: [INIT, PRINTING, PAUSED, FAULT]
+    meaning: Request cancellation through the controller. Always allowed while a job exists.
+  - name: "PAUSE"
+    allowed_in_status: [PRINTING]
+    meaning: Request a controlled pause
+  - name: "RESUME"
+    allowed_in_status: [PAUSED]
+    meaning: Request resume
+  - name: "FULLCHECK"
+    allowed_in_status: [IDLE, INIT, PRINTING, PAUSED]
+    meaning: Read only snapshot of hotend, bed and fan levels. Never changes the printer state.
+  - name: "SHAPE_CHECK"
+    allowed_in_status: [PRINTING, PAUSED]
+    meaning: Ask the camera for a shape verdict
+  - name: "ACK_TERMINAL"
+    allowed_in_status: [COMPLETED, FAILED, CANCELED]
+    meaning: User dismissed a terminal state so the printer returns to IDLE
+  - name: "SET_CONFIG"
+    allowed_in_status: [IDLE]
+    meaning: Change a stored setting

@@ -1,0 +1,13 @@
+name: "HealthState"
+description: Internal verdict over time for one component. The user sees ThermalLevel and FanLevel, not this.
+wire: string
+status: PROPOSED. Thresholds and dwell times need decisions D11 and D12 from the real hardware.
+values:
+  - name: "HEALTHY"
+    meaning: Inside the tolerance band
+  - name: "MIN_D"
+    meaning: Minor deviation, tolerated for TH_TIME
+  - name: "MAX_D"
+    meaning: Major deviation, tolerated only for BH_TIME, and BH_TIME is shorter than TH_TIME
+  - name: "UNHEALTHY"
+    meaning: Deviation lasted too long and a fault is raised
