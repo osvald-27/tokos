@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tokos.invalid/schemas/acknowledgement.schema.json",
+  "title": "Acknowledgement",
+  "description": "Printer to cloud. Published on tokos/<device_id>/ack.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "type": "object",
+      "required": ["mac"],
+      "properties": {
+        "type": { "const": "ack" },
+        "payload": {
+          "type": "object",
+          "required": ["command_id", "kind", "status"],
+          "properties": {
+            "command_id": { "type": "string", "format": "uuid" },
+            "kind": { "type": "string", "enum": ["ACCEPTED", "REJECTED", "DONE", "FAILED"] },
+            "reason": { "type": "string", "enum": ["STATE_CONFLICT", "EXPIRED", "DUPLICATE", "BAD_SIGNATURE", "UNSUPPORTED", "NOT_ALLOWED", "BUSY", "MALFORMED"], "x-local": true },
+            "status": { "type": "string", "enum": ["OFF", "H_CHECK", "IDLE", "INIT", "PRINTING", "PAUSED", "FAULT", "COMPLETED", "FAILED", "CANCELED", "OFFLINE", "UNKNOWN"], "description": "Printer status after handling the command" },
+            "flags": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "result": {
+              "type": "object",
+              "description": "FULLCHECK carries hotend, bed and fan levels. SHAPE_CHECK carries shape and confidence.",
+              "properties": {
+                "hotend": { "type": "string", "enum": ["H", "N", "L", "U"] },
+                "bed": { "type": "string", "enum": ["H", "N", "L", "U"] },
+                "fan": { "type": "string", "enum": ["H", "N", "L", "U"] },
+                "shape": { "type": "string", "enum": ["S", "M", "U"] },
+                "confidence": { "type": "integer", "minimum": 0, "maximum": 100 },
+                "sampled_at": { "type": "integer", "description": "One instant for all three levels so the check is atomic" }
+              },
+              "additionalProperties": false
+            }
+          },
+          "if": { "properties": { "kind": { "enum": ["REJECTED", "FAILED"], "x-local": true } } },
+          "then": { "required": ["reason"] },
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}

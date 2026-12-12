@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tokos.invalid/schemas/command.schema.json",
+  "title": "Command",
+  "description": "Cloud to printer. Published on tokos/<device_id>/cmd.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "type": "object",
+      "required": ["ttl_ms", "mac"],
+      "properties": {
+        "type": { "const": "command" },
+        "payload": {
+          "type": "object",
+          "required": ["command_id", "command"],
+          "properties": {
+            "command_id": { "type": "string", "format": "uuid" },
+            "command": { "type": "string", "enum": ["PRINT_START", "STOP", "PAUSE", "RESUME", "FULLCHECK", "SHAPE_CHECK", "ACK_TERMINAL", "SET_CONFIG"] },
+            "job_id": { "type": "string", "format": "uuid" },
+            "params": { "type": "object" }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "command": { "const": "PRINT_START" } } },
+              "then": {
+                "required": ["job_id", "params"],
+                "properties": {
+                  "params": {
+                    "type": "object",
+                    "required": ["file_url", "size_bytes", "sha256", "chunk_bytes", "lines_total"],
+                    "properties": {
+                      "file_url": { "type": "string", "format": "uri", "description": "Short lived download address in the object store" },
+                      "size_bytes": { "type": "integer", "minimum": 1 },
+                      "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                      "chunk_bytes": { "type": "integer", "minimum": 256 },
+                      "lines_total": { "type": "integer", "minimum": 1 }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tokos.invalid/schemas/envelope.schema.json",
+  "title": "Envelope",
+  "description": "Wrapper around every message between the cloud and a printer.",
+  "type": "object",
+  "required": ["schema_version", "device_id", "msg_id", "seq", "ts", "time_synced", "type", "payload"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "device_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "msg_id": { "type": "string", "format": "uuid" },
+    "seq": { "type": "integer", "minimum": 0, "description": "Per device and per direction. Only grows." },
+    "ts": { "type": "integer", "description": "Sender time in UTC milliseconds, or milliseconds since boot when time_synced is false" },
+    "time_synced": { "type": "boolean" },
+    "type": { "type": "string", "enum": ["telemetry", "command", "ack", "event", "fault", "presence"], "x-local": true },
+    "ttl_ms": { "type": "integer", "minimum": 1, "description": "Message is dropped if older than this when received" },
+    "payload": { "type": "object" },
+    "mac": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "HMAC SHA256 over the canonical bytes of every other field" }
+  },
+  "additionalProperties": false
+}
