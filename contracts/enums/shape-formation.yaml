@@ -1,7 +1,13 @@
-name: ShapeFormation
+name: "ShapeFormation"
 description: Result of the camera comparison between the print and the intended shape.
 wire: letter
 values:
-  - {code: S, name: SHAPED,    meaning: Print matches the intended shape}
-  - {code: M, name: MALFORMED, meaning: Print deviates strongly}
-  - {code: U, name: UNKNOWN,   meaning: Camera cannot judge (dark, blocked, offline)}
+  - code: "S"
+    name: "SHAPED"
+    meaning: Print matches the intended shape
+  - code: "M"
+    name: "MALFORMED"
+    meaning: Print deviates strongly
+  - code: "U"
+    name: "UNKNOWN"
+    meaning: Camera cannot judge because it is dark or blocked or offline

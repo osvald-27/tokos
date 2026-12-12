@@ -1,8 +1,16 @@
-name: FanLevel
+name: "FanLevel"
 description: User facing reading of fan speed compared with what was commanded.
 wire: letter
 values:
-  - {code: H, name: HIGH,    meaning: Faster than commanded}
-  - {code: N, name: NORMAL,  meaning: As commanded}
-  - {code: L, name: LOW,     meaning: Slower than commanded, includes stalled}
-  - {code: U, name: UNKNOWN, meaning: Tachometer invalid or missing}
+  - code: "H"
+    name: "HIGH"
+    meaning: Faster than commanded
+  - code: "N"
+    name: "NORMAL"
+    meaning: As commanded
+  - code: "L"
+    name: "LOW"
+    meaning: Slower than commanded and includes stalled
+  - code: "U"
+    name: "UNKNOWN"
+    meaning: Tachometer invalid or missing

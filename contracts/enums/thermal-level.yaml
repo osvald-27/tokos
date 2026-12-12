@@ -1,8 +1,16 @@
-name: ThermalLevel
+name: "ThermalLevel"
 description: User facing reading of hotend or bed temperature. Not the temperature itself.
 wire: letter
 values:
-  - {code: H, name: HIGH,    meaning: Above the normal band}
-  - {code: N, name: NORMAL,  meaning: Inside the normal band}
-  - {code: L, name: LOW,     meaning: Below the normal band}
-  - {code: U, name: UNKNOWN, meaning: Sensor invalid or missing}
+  - code: "H"
+    name: "HIGH"
+    meaning: Above the normal band
+  - code: "N"
+    name: "NORMAL"
+    meaning: Inside the normal band
+  - code: "L"
+    name: "LOW"
+    meaning: Below the normal band
+  - code: "U"
+    name: "UNKNOWN"
+    meaning: Sensor invalid or missing
