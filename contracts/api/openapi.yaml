@@ -1,0 +1,422 @@
+openapi: 3.1.0
+info:
+  title: Tokos client API
+  version: 0.1.0
+  description: >
+    Contract between web-client and cloud-server. Draft.
+    Every call except signup and login needs the session cookie.
+    Every call that changes something needs the X-CSRF-Token header.
+    TIMESTAMP is always server time in UTC milliseconds.
+servers:
+  - url: https://api.tokos.invalid
+security:
+  - sessionCookie: []
+tags:
+  - name: account
+  - name: printer
+  - name: print
+paths:
+  /v1/auth/signup:
+    post:
+      tags: [account]
+      operationId: signup
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, minLength: 10, maxLength: 128}
+                display_name: {type: string, maxLength: 64}
+              additionalProperties: false
+      responses:
+        "201":
+          description: Account created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id]
+                properties:
+                  user_id: {type: string, format: uuid}
+        "400": {$ref: "#/components/responses/MalformedRequest"}
+        "409": {$ref: "#/components/responses/StateConflict"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /v1/auth/login:
+    post:
+      tags: [account]
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string}
+              additionalProperties: false
+      responses:
+        "200":
+          description: Logged in. Sets the session cookie and returns the CSRF token.
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id, csrf_token]
+                properties:
+                  user_id: {type: string, format: uuid}
+                  csrf_token: {type: string}
+        "400": {$ref: "#/components/responses/MalformedRequest"}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /v1/auth/logout:
+    post:
+      tags: [account]
+      operationId: logout
+      description: Revokes the session on the server and ends any open progress stream of that session.
+      responses:
+        "204": {description: Logged out}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+  /v1/account:
+    delete:
+      tags: [account]
+      operationId: deleteAccount
+      description: Deletes the account. Needs the password again. Refused while a print of this user is running.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: {type: string}
+              additionalProperties: false
+      responses:
+        "204": {description: Account deleted and sessions revoked}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "409": {$ref: "#/components/responses/StateConflict"}
+  /v1/printers/connect:
+    post:
+      tags: [printer]
+      operationId: connectToPrinter
+      description: >
+        Pairs the user with a printer. The server stores only a hash of the printer password
+        and compares by hashing. An unknown printerId and a wrong password give the same answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [printer_id, password]
+              properties:
+                printer_id: {type: string, minLength: 1, maxLength: 64}
+                password: {type: string}
+              additionalProperties: false
+      responses:
+        "200":
+          description: Paired
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [printer_id, status]
+                properties:
+                  printer_id: {type: string}
+                  status: {$ref: "#/components/schemas/Status"}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "409": {$ref: "#/components/responses/StateConflict"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /v1/printers/{printerId}/status:
+    get:
+      tags: [printer]
+      operationId: getStatus
+      description: Current status. The client calls this to resolve an unknown outcome after a 504.
+      parameters:
+        - {$ref: "#/components/parameters/PrinterId"}
+      responses:
+        "200":
+          description: Status snapshot. The body follows contracts/schemas/printer-status.schema.json.
+          content:
+            application/json:
+              schema: {type: object}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "403": {$ref: "#/components/responses/NotAuthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/printers/{printerId}/print:
+    post:
+      tags: [print]
+      operationId: print
+      description: >
+        Uploads a gcode file and starts a print. Returns only after the printer confirms it accepted the job.
+        The same Idempotency-Key never creates a second job.
+      parameters:
+        - {$ref: "#/components/parameters/PrinterId"}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, sha256]
+              properties:
+                file: {type: string, format: binary}
+                sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+      responses:
+        "200":
+          description: Printer accepted the job
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PrintResult"}
+        "400": {$ref: "#/components/responses/MalformedRequest"}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "403": {$ref: "#/components/responses/NotAuthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/StateConflict"}
+        "410": {$ref: "#/components/responses/CommandExpired"}
+        "413": {$ref: "#/components/responses/FileTooLarge"}
+        "422": {$ref: "#/components/responses/GcodeInvalid"}
+        "423": {$ref: "#/components/responses/PrinterBusy"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "502": {$ref: "#/components/responses/DeviceError"}
+        "503": {$ref: "#/components/responses/PrinterOffline"}
+        "504": {$ref: "#/components/responses/DeviceTimeout"}
+  /v1/printers/{printerId}/fullcheck:
+    post:
+      tags: [printer]
+      operationId: fullcheck
+      description: >
+        Atomic read only check. Hotend, bed and fan levels come from one sampling instant.
+        It never changes the printer status.
+      parameters:
+        - {$ref: "#/components/parameters/PrinterId"}
+      responses:
+        "200":
+          description: Levels at one instant
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FullCheckResult"}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "403": {$ref: "#/components/responses/NotAuthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "423": {$ref: "#/components/responses/PrinterBusy"}
+        "503": {$ref: "#/components/responses/PrinterOffline"}
+        "504": {$ref: "#/components/responses/DeviceTimeout"}
+  /v1/printers/{printerId}/progress:
+    get:
+      tags: [print]
+      operationId: checkPrintProgress
+      description: >
+        Server sent events stream. First event is a snapshot. Then one OK_INCREMENTS_PACKET each time
+        progress crosses the next step of 3 percent, and a heartbeat about every 15 seconds.
+        The stream ends with exactly one end event carrying a ProgressEnd reason.
+        Event data follows contracts/schemas/progress-event.schema.json.
+        The event id is the seq. A reconnect sends Last-Event-ID and the server resumes.
+      parameters:
+        - {$ref: "#/components/parameters/PrinterId"}
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: {type: integer, minimum: 0}
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: {type: string}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "403": {$ref: "#/components/responses/NotAuthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/StateConflict"}
+  /v1/printers/{printerId}/shape:
+    post:
+      tags: [print]
+      operationId: checkShape
+      description: Asks the camera whether the print matches the intended shape.
+      parameters:
+        - {$ref: "#/components/parameters/PrinterId"}
+      responses:
+        "200":
+          description: Shape verdict
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ShapeResult"}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "403": {$ref: "#/components/responses/NotAuthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/StateConflict"}
+        "503": {$ref: "#/components/responses/PrinterOffline"}
+        "504": {$ref: "#/components/responses/DeviceTimeout"}
+  /v1/printers/{printerId}/stop:
+    post:
+      tags: [print]
+      operationId: stopPrint
+      description: >
+        Requests cancellation. Safe to repeat. If the print is already canceled the answer is 200 with that status.
+      parameters:
+        - {$ref: "#/components/parameters/PrinterId"}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                job_id: {type: string, format: uuid}
+                reason: {type: string, maxLength: 160}
+              additionalProperties: false
+      responses:
+        "200":
+          description: Stop confirmed by the controller
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StopResult"}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "403": {$ref: "#/components/responses/NotAuthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/StateConflict"}
+        "410": {$ref: "#/components/responses/CommandExpired"}
+        "503": {$ref: "#/components/responses/PrinterOffline"}
+        "504": {$ref: "#/components/responses/DeviceTimeout"}
+  /v1/jobs/{jobId}:
+    delete:
+      tags: [print]
+      operationId: deleteJob
+      description: Deletes a finished job record and its stored file. Refused while the job is active.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "204": {description: Deleted}
+        "401": {$ref: "#/components/responses/NotAuthenticated"}
+        "403": {$ref: "#/components/responses/NotAuthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/StateConflict"}
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: tokos_session
+  parameters:
+    PrinterId:
+      name: printerId
+      in: path
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 64}
+  schemas:
+    Status:
+      type: string
+      enum: ["OFF", H_CHECK, IDLE, INIT, PRINTING, PAUSED, FAULT, COMPLETED, FAILED, CANCELED, OFFLINE, UNKNOWN]
+    ThermalLevel:
+      type: string
+      enum: ["H", "N", "L", "U"]
+    FanLevel:
+      type: string
+      enum: ["H", "N", "L", "U"]
+    ShapeFormation:
+      type: string
+      enum: ["M", "S", "U"]
+    ErrorCode:
+      type: string
+      enum: [MALFORMED_REQUEST, NOT_AUTHENTICATED, NOT_AUTHORIZED, NOT_FOUND, STATE_CONFLICT, COMMAND_EXPIRED, FILE_TOO_LARGE, GCODE_INVALID, PRINTER_BUSY, RATE_LIMITED, DEVICE_ERROR, PRINTER_OFFLINE, DEVICE_TIMEOUT]
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code: {$ref: "#/components/schemas/ErrorCode"}
+        message: {type: string}
+        status:
+          $ref: "#/components/schemas/Status"
+        line:
+          type: integer
+          description: First bad gcode line (GCODE_INVALID)
+        retry_after_s:
+          type: integer
+    PrintResult:
+      type: object
+      required: [status, timestamp, job_id]
+      properties:
+        status: {$ref: "#/components/schemas/Status"}
+        timestamp: {type: integer, format: int64}
+        job_id: {type: string, format: uuid}
+    FullCheckResult:
+      type: object
+      required: [status, hotend, bed, fan, timestamp]
+      properties:
+        status: {$ref: "#/components/schemas/Status"}
+        hotend: {$ref: "#/components/schemas/ThermalLevel"}
+        bed: {$ref: "#/components/schemas/ThermalLevel"}
+        fan: {$ref: "#/components/schemas/FanLevel"}
+        timestamp: {type: integer, format: int64}
+    ShapeResult:
+      type: object
+      required: [status, shape, timestamp]
+      properties:
+        status: {$ref: "#/components/schemas/Status"}
+        shape: {$ref: "#/components/schemas/ShapeFormation"}
+        confidence: {type: integer, minimum: 0, maximum: 100}
+        timestamp: {type: integer, format: int64}
+    StopResult:
+      type: object
+      required: [status, timestamp]
+      properties:
+        status: {$ref: "#/components/schemas/Status"}
+        timestamp: {type: integer, format: int64}
+  responses:
+    MalformedRequest:
+      description: MALFORMED_REQUEST
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    NotAuthenticated:
+      description: NOT_AUTHENTICATED
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    NotAuthorized:
+      description: NOT_AUTHORIZED
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    NotFound:
+      description: NOT_FOUND
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    StateConflict:
+      description: STATE_CONFLICT with the current status in the body
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    CommandExpired:
+      description: COMMAND_EXPIRED
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    FileTooLarge:
+      description: FILE_TOO_LARGE
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    GcodeInvalid:
+      description: GCODE_INVALID with the first bad line in the body
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    PrinterBusy:
+      description: PRINTER_BUSY
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    RateLimited:
+      description: RATE_LIMITED with Retry-After
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    DeviceError:
+      description: DEVICE_ERROR
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    PrinterOffline:
+      description: PRINTER_OFFLINE
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
+    DeviceTimeout:
+      description: DEVICE_TIMEOUT and the outcome is unknown. Read the status before retrying.
+      content: {application/json: {schema: {$ref: "#/components/schemas/ApiError"}}}
