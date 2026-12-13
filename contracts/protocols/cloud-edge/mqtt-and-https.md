@@ -40,3 +40,7 @@ The gcode file does not travel over MQTT.
 |-|-|-|
 | D22 | MQTT for control and HTTPS for the file | As written above |
 | D23 | Store the file on an SD card first, or stream it straight through a small buffer | Stream through, because it needs no extra hardware |
+
+## Update
+
+For the first iterations the ESP32 uses plain HTTP, described in lan-http.md. MQTT stays here as a possible later choice. Decision D22 now reads: HTTP now, MQTT only if a real need appears.
