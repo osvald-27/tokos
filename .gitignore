@@ -45,3 +45,7 @@ secrets.h
 
 # crash dumps
 core.*
+
+# python and test leftovers
+__pycache__/
+.pytest_cache/
