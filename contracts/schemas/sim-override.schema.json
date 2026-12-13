@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tokos.invalid/schemas/sim-override.schema.json",
+  "title": "SimOverride",
+  "description": "Published on /tokos/sim/override as a JSON string. Lets you change the simulated printer by hand so you can watch the UNO and ESP32 react. Simulation only.",
+  "type": "object",
+  "minProperties": 1,
+  "properties": {
+    "hotend_c": { "type": "number", "minimum": 0, "maximum": 400, "description": "Sets the true hotend temperature once. Physics carries on from there, so the UNO has to bring it back." },
+    "bed_c": { "type": "number", "minimum": 0, "maximum": 150, "description": "Sets the true bed temperature once" },
+    "ambient_c": { "type": "number", "minimum": -20, "maximum": 60 },
+    "fan_stall": { "type": "boolean", "description": "true stops the fan, false lets it run again" },
+    "sensor_hotend_c": { "type": ["number", "null"], "description": "Forces what the hotend sensor reports. null clears the override." },
+    "sensor_bed_c": { "type": ["number", "null"], "description": "Forces what the bed sensor reports. null clears the override." },
+    "sensor_fan_rpm": { "type": ["number", "null"], "minimum": 0, "description": "Forces what the fan tachometer reports. null clears the override." }
+  },
+  "additionalProperties": false
+}
