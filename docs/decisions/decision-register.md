@@ -37,3 +37,21 @@ Consequences: Adding a fault means: edit the enum, edit the schema, add it to th
 Context: Gazebo can run faster or slower than real time. Heater models and the UNO emulator must stay consistent with the motion they cause.
 Decision: Every node uses `use_sim_time`. The emulator receives time as an argument and never reads a clock.
 Consequences: The ESP32 host build must also take time from an injectable source. Tools that wait in wall clock time (`uno_host.py`) need longer timeouts when the real time factor is below 1.
+
+## ADR-007: Plain HTTP between the ESP32 and the server for now
+
+Context: The server moves from the laptop to Vercel and then to Huawei Cloud. Vercel cannot hold an MQTT connection. I first proposed MQTT with HTTPS for files (decision D22) and changed my mind.
+Decision: The ESP32 starts every conversation with plain HTTP requests, described in contracts/protocols/cloud-edge/lan-http.md. The progress stream on the browser becomes a short repeated status request when the server runs on Vercel.
+Consequences: The same ESP32 code works on all three servers, only the address changes. HTTP on the laptop has no encryption, so it is allowed only on the phone hotspot. The address must be https before the server leaves the laptop.
+
+## ADR-008: The UNO talks to the ESP32 with software serial
+
+Context: The UNO has one hardware serial port and the USB cable uses it, for the plant link and for uploads.
+Decision: The ESP32 link uses pins 10 and 11 with SoftwareSerial at 19200 baud. The plant link keeps the hardware port.
+Consequences: Slower link, enough for short status lines. Uploading never needs the ESP32 unplugged. If the real printer needs more speed, an Arduino with a second hardware port is the fix.
+
+## ADR-009: The simulation is a hardware in the loop test
+
+Context: There is no printer on the desk, and the UNO and ESP32 are real.
+Decision: Gazebo and ROS 2 act as the printer and send sensor values to the real UNO over USB (contracts/protocols/pc-uno/plant-link.md). The UNO sends heater and fan output back. A person changes values with the override message (contracts/schemas/sim-override.schema.json).
+Consequences: The UNO control code is tested on real hardware. The software UNO in simulation/ros2_ws stays as a fast test without hardware.
