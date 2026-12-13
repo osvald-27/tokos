@@ -71,7 +71,7 @@ No window? Add `headless:=true` to the launch. If rendering is slow, the compose
 
 | Item | State |
 |-|-|
-| Plant, sensor, UNO emulator, fault scenarios, kinematics, serial streaming through a pseudo terminal | Tested here, 33 tests pass |
+| Plant, sensor, UNO emulator, fault scenarios, kinematics, serial streaming through a pseudo terminal | Tested in a scratch copy first, run the tests yourself to confirm |
 | SDF files are well formed, joint names and limits match the controller mapping, every topic in the SDF is in the bridge file | Tested here |
 | Gazebo itself loading the world, plugin parameter names, the bridge, the launch file, the Docker build, the ROS node wrappers | NOT run. The build machine had no Gazebo, no ROS and no network. Expect small fixes on first launch. |
 
@@ -88,3 +88,8 @@ No window? Add `headless:=true` to the launch. If rendering is slow, the compose
 2. `vision_emulator`: reads `/tokos/camera/image_raw`, compares with the expected silhouette, publishes ShapeFormation (S, M, U) over the `esp32-vision` protocol.
 3. ESP32 host build: `firmware/esp32-main` compiled for Linux, opening `/tmp/tokos/uno_tty`.
 4. Scenario runner that evaluates the `expect` lines in `simulation/scenarios`.
+
+## Update: with the real UNO
+
+Everything above uses the software UNO (`controller_emulator`). That is the fast test with no hardware.
+For the hardware in the loop test the software UNO is replaced by a serial bridge to the real UNO. The bridge sends sensor frames and reads output frames as described in `contracts/protocols/pc-uno/plant-link.md`. The plant, the sensors and the fault injector stay as they are. See ADR-006 update in the decision register for the time rule.

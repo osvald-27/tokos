@@ -55,3 +55,9 @@ Consequences: Slower link, enough for short status lines. Uploading never needs 
 Context: There is no printer on the desk, and the UNO and ESP32 are real.
 Decision: Gazebo and ROS 2 act as the printer and send sensor values to the real UNO over USB (contracts/protocols/pc-uno/plant-link.md). The UNO sends heater and fan output back. A person changes values with the override message (contracts/schemas/sim-override.schema.json).
 Consequences: The UNO control code is tested on real hardware. The software UNO in simulation/ros2_ws stays as a fast test without hardware.
+
+## ADR-006 update: real time for the hardware in the loop test
+
+Context: ADR-006 says every node runs on simulation time. That is right for the software UNO. A real UNO runs on the wall clock and cannot be sped up or slowed down.
+Decision: In the hardware in the loop test the plant, the sensors and the serial bridge run on wall clock time and send sensor frames at 20 times per second. Gazebo follows and only draws the result. The software UNO tests keep simulation time.
+Consequences: The Gazebo real time factor must stay close to 1 when the real UNO is connected. The plant and sensor nodes need a setting to choose wall clock time or simulation time. That setting is added when the serial bridge is written.
