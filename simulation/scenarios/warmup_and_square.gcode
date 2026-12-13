@@ -1,0 +1,19 @@
+; Demo job for the emulator. Short bed temperature so a run takes a few minutes of simulated time.
+M115
+G28
+M140 S40
+M104 S200
+M190 S40
+M109 S200
+G90
+G1 Z0.3 F600
+G1 X60 Y60 F3000
+G1 X160 Y60 E5 F1800
+G1 X160 Y160 E10
+G1 X60 Y160 E15
+G1 X60 Y60 E20
+G1 Z10 F600
+M104 S0
+M140 S0
+M107
+G28

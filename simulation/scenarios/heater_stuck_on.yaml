@@ -1,0 +1,8 @@
+name: heater_stuck_on
+description: The hotend heater is stuck at full power. Firmware halts at MAXTEMP but cannot cut the power. Only the hardware safety chain can.
+host_job: warmup_and_square.gcode
+faults:
+  - {at_s: 10.0, fault: HEATER_STUCK_ON_HOTEND, active: true}
+expect:
+  - {by_s: 120.0, uno_halted_contains: "MAXTEMP"}
+  - {by_s: 120.0, hardware_cutoff_required: true}

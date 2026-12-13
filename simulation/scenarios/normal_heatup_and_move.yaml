@@ -1,0 +1,7 @@
+name: normal_heatup_and_move
+description: Warm up, draw a square, cool down. No faults. The baseline run.
+host_job: warmup_and_square.gcode
+faults: []
+expect:
+  - {by_s: 400.0, uno_halted: false}
+  - {by_s: 400.0, job_streamed: true}

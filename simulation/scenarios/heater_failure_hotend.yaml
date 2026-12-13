@@ -1,0 +1,8 @@
+name: heater_failure_hotend
+description: The hotend heater stops giving heat 20 seconds in. The UNO must halt with Heating failed.
+host_job: warmup_and_square.gcode
+faults:
+  - {at_s: 20.0, fault: HEATER_FAIL_HOTEND, active: true}
+expect:
+  - {by_s: 90.0, uno_halted_contains: "Heating failed (hotend)"}
+  - {by_s: 90.0, printer_status: FAULT}

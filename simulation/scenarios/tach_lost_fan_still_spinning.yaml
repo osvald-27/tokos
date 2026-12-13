@@ -1,0 +1,7 @@
+name: tach_lost_fan_still_spinning
+description: The tach wire fails but the fan spins. rpm reads zero. The ESP32 must not call this a physical stall without other evidence.
+host_job: warmup_and_square.gcode
+faults:
+  - {at_s: 200.0, fault: FAN_TACH_LOST, active: true}
+expect:
+  - {by_s: 215.0, fan_level: U}

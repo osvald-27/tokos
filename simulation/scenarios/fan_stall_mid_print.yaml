@@ -1,0 +1,9 @@
+name: fan_stall_mid_print
+description: The part cooling fan stops while the print runs. The UNO does not know. The ESP32 fan_monitor must.
+host_job: warmup_and_square.gcode
+faults:
+  - {at_s: 200.0, fault: FAN_STALL, active: true}
+  - {at_s: 260.0, fault: FAN_STALL, active: false}
+expect:
+  - {by_s: 215.0, fan_level: L}
+  - {by_s: 215.0, health_state_not: HEALTHY}

@@ -1,0 +1,8 @@
+name: thermistor_open_during_heatup
+description: The hotend thermistor wire breaks during heat up. The UNO must halt at once.
+host_job: warmup_and_square.gcode
+faults:
+  - {at_s: 30.0, fault: THERMISTOR_OPEN_HOTEND, active: true}
+expect:
+  - {by_s: 32.0, uno_halted_contains: "Thermistor invalid"}
+  - {by_s: 32.0, printer_status: FAULT}
