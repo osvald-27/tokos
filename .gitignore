@@ -37,3 +37,11 @@ venv/
 # --- Local AI Scratch ---
 to_gemini/
 core.*
+
+# Wi-Fi name, password and device keys, never commit these
+secrets.h
+**/secrets.h
+*.secret
+
+# crash dumps
+core.*
