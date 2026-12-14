@@ -51,3 +51,4 @@ __pycache__/
 .pytest_cache/
 to_gemini
 firmware/uno-controller/tests/native/build/
+firmware/uno-controller/tests/sim-overusb/test_firmware
