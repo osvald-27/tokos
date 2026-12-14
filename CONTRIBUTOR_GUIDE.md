@@ -123,10 +123,14 @@ To keep our source directories clean and avoid committing hundreds of megabytes 
 
 ---
 
+---
+
 ## 4. Hardware & Embedded Cautions (Read Before Wiring or Flashing)
 
-* **Always Connect `GND` First and Disconnect `GND` Last:** Never connect signal wires (`TX/RX`, `SPI`, `RESET`) between the 5V Arduino UNO and 3.3V ESP32 without sharing a common `GND` rail first. Missing ground causes parasitic back-powering through the ESP32's internal ESD protection diodes and can permanently damage GPIOs.
-* **Protect 3.3V ESP32 Inputs from 5V UNO Outputs:** ESP32 GPIOs are **not 5V-tolerant**. Any line driven by the UNO into the ESP32—specifically **UNO `D12` (`MISO`) -> ESP32 `D19`** during ISP flashing and **UNO `D9` (`TX`) -> ESP32 `GPIO 16` (`RX2`)** during runtime UART—must pass through a resistor voltage divider (`5V` -> `~3.3V`).
-* **Keep UNO Pins `11`, `12`, `13`, and `RESET` Free:** These pins form the ICSP programming bus. Never assign project sensors or `SoftwareSerial` lines to `D11–D13` (use `D10` RX / `D9` TX for the ESP32 UART link).
-* **Unified `9600` Baud Rate & 8 MHz UNO Clock:** Because the physical UNO runs at 8 MHz (half of 16 MHz), `19200` in UNO `Serial`/`SoftwareSerial` code equals **`9600` real baud** on the wire. Keep all host scripts (`plant_link_bridge.py`), Serial Monitors, and ESP32 UART tasks set to **`9600` baud**, and multiply `millis()` by `2` on the UNO.
-* **Unplug Programmer Wires Before Runtime Testing:** ESP32 `RX2` (`GPIO 16`) is shared between the `ArduinoISP` `RESET` line and `UART_NUM_2` RX. Disconnect the programmer jumpers from the UNO after `Upload Using Programmer` completes.
+* **Always Connect `GND` First and Disconnect `GND` Last:** Never connect signal lines (`TX/RX`, `SPI`, `RESET`) between the 5V Arduino UNO and 3.3V ESP32 without a shared `GND` rail already connected. Without a common ground reference, 5V pull-up current leaks through the ESP32's internal ESD protection diodes (parasitic back-powering), which can permanently damage GPIOs.
+* **Protect 3.3V ESP32 Inputs from 5V UNO Outputs:** ESP32 GPIOs are **not 5V-tolerant**. Any signal driven by the UNO into the ESP32—specifically **UNO `D12` (`MISO`) -> ESP32 `D19`** during ICSP flashing and **UNO `D9` (`TX`) -> ESP32 `GPIO 16` (`RX2`)** during runtime UART—must pass through a resistor voltage divider (`5V` -> `~3.3V`).
+* **Never Assign Runtime Peripherals to UNO `D11`, `D12`, `D13`, or `RESET`:** Those pins form the ICSP programming bus. Keep `D10` (`PIN_ESP_RX` with `INPUT_PULLUP`) and `D9` (`PIN_ESP_TX`) for the ESP32 UART link so the board can be flashed anytime without hardware conflicts.
+
+* **Unified `9600` Baud Rate & 8 MHz UNO Clock:** Because the physical UNO runs at 8 MHz (half of 16 MHz), `19200` in UNO `Serial`/`SoftwareSerial` code outputs **`9600` real baud** on the wire, and `ioMillis()` scales `millis() * 2UL`. Keep `plant_link_bridge.py` (`B9600`, `200 ms` frame period), Serial Monitors, and ESP32 `UART_NUM_2` locked to **`9600` baud**.
+* **Respect AVR 2 KB SRAM Limits (No Heap / No Large Stack Buffers):** Never use `String` or large local arrays inside `firmware/uno-controller/src/`. Keep constant diagnostic strings in Flash (`PROGMEM` / `F()`) and validate every logic change with `bash firmware/uno-controller/tests/native/run_tests.sh` (`76 checks passed`) before flashing.
+* **Disconnect Programmer Jumpers Before Runtime UART Testing:** ESP32 `RX2` (`GPIO 16`) is shared between `ArduinoISP` `RESET` and `UART_NUM_2` RX. Unplug the 5 programmer jumpers from the UNO (`GND` last) before testing live serial communication.

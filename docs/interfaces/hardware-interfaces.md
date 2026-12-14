@@ -48,3 +48,11 @@ The ESP32 has two free hardware serial ports (UART1 and UART2) and any pins can 
 ## Secrets
 
 The Wi-Fi name and password, and the device key, live in a file called `secrets.h` next to the ESP32 code. That file is ignored by git. Only `secrets.h.example` with empty values is committed.
+
+---
+
+## Verified Hardware Calibration (UNO <-> ESP32)
+
+* **Unified Serial Rate:** All links (`USB <-> UNO`, `UNO <-> ESP32`, `plant_link_bridge.py`) run at **`9600` real baud** (`19200` in UNO `Serial`/`SoftwareSerial` code due to the 8 MHz internal clock).
+* **UNO UART Pins:** `D10` (`PIN_ESP_RX`, configured with `INPUT_PULLUP`) and `D9` (`PIN_ESP_TX`, routed through a `5V -> 3.3V` resistor voltage divider into ESP32 `GPIO 16 / RX2`).
+* **ICSP Reserved Pins:** `D11`, `D12`, `D13`, and `RESET` are reserved exclusively for ESP32 `ArduinoISP` flashing.

@@ -33,7 +33,7 @@ Firmware::Firmware(const FirmwareIo& io)
 }
 
 void Firmware::reply(ChannelId id, const char* text) {
-  char buf[112];
+  char buf[72];
   size_t n = append_str(buf, sizeof(buf), 0, text);
   append_str(buf, sizeof(buf), n, "\n");
   if (id == kConsole) io_.write_console(io_.ctx, buf);
@@ -70,6 +70,12 @@ void Firmware::on_byte(ChannelId id, char c) {
 }
 
 void Firmware::on_line(ChannelId id, const char* line) {
+  // Ignore echoed UNO replies ("ok", "echo:", "Error:", "A ", fragments) on damaged/looped RX lines.
+  // Valid inbound frames/commands always begin with S (sensor), G/M (G-code), or N (line-numbered G-code).
+  char first = line[0];
+  if (first >= 'a' && first <= 'z') first = (char)(first - 32);
+  if (first != 'S' && first != 'G' && first != 'M' && first != 'N') return;
+
   if (id == kConsole) {
     SensorFrame f;
     FrameResult r = parse_sensor_frame(line, &f);
@@ -88,8 +94,12 @@ void Firmware::on_line(ChannelId id, const char* line) {
     do_halt(HALT_ESTOP);
     return;
   }
+  bool immediate = (id == kConsole) && (starts_with_ci(p.command, "M105") ||
+                                        starts_with_ci(p.command, "M114") ||
+                                        starts_with_ci(p.command, "M115") ||
+                                        starts_with_ci(p.command, "M410"));
   Channel& ch = ch_[id];
-  if (deferred_.kind != kNone || ch.qcount > 0) {
+  if (!immediate && (deferred_.kind != kNone || ch.qcount > 0)) {
     if (ch.qcount >= kQueueDepth || strlen(line) >= kQueueLine) {
       reply(id, "Error:RX overflow, line dropped");
       return;
@@ -138,30 +148,34 @@ void Firmware::announce_halt() {
 }
 
 void Firmware::execute(ChannelId id, const char* line) {
-  ParsedLine p;
-  if (!parse_command_line(line, &p)) return;
-  Channel& ch = ch_[id];
-  bool is_m999 = starts_with_ci(p.command, "M999");
-  if (thermal_.halted() && !is_m999) {
-    reply(id, "Error:Printer halted. kill() called!");
-    return;
-  }
-  if (p.has_line_no && !p.has_checksum) {
-    resend(id, "No Checksum with line number");
-    return;
-  }
-  if (p.has_checksum && !p.checksum_ok) {
-    resend(id, "checksum mismatch");
-    return;
-  }
-  if (p.has_line_no && !starts_with_ci(p.command, "M110")) {
-    if (p.line_no != ch.last_line_no + 1) {
-      resend(id, "Line Number is not Last Line Number+1");
+  char cmd[kCommandMax];
+  {
+    ParsedLine p;
+    if (!parse_command_line(line, &p)) return;
+    Channel& ch = ch_[id];
+    bool is_m999 = starts_with_ci(p.command, "M999");
+    if (thermal_.halted() && !is_m999) {
+      reply(id, "Error:Printer halted. kill() called!");
       return;
     }
-    ch.last_line_no = p.line_no;
+    if (p.has_line_no && !p.has_checksum) {
+      resend(id, "No Checksum with line number");
+      return;
+    }
+    if (p.has_checksum && !p.checksum_ok) {
+      resend(id, "checksum mismatch");
+      return;
+    }
+    if (p.has_line_no && !starts_with_ci(p.command, "M110")) {
+      if (p.line_no != ch.last_line_no + 1) {
+        resend(id, "Line Number is not Last Line Number+1");
+        return;
+      }
+      ch.last_line_no = p.line_no;
+    }
+    strcpy(cmd, p.command);
   }
-  dispatch(id, p.command);
+  dispatch(id, cmd);
 }
 
 void Firmware::temp_line(char* buf, size_t cap) {
@@ -189,8 +203,14 @@ void Firmware::dispatch(ChannelId id, const char* cmd) {
     code[ci++] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
   }
   code[ci] = '\0';
-  float val[26];
-  uint32_t has = 0;
+  float val[7] = {0};
+  uint8_t has = 0;
+  auto param_idx = [](char c) -> int8_t {
+    switch (c) {
+      case 'X': return 0; case 'Y': return 1; case 'Z': return 2; case 'E': return 3;
+      case 'F': return 4; case 'S': return 5; case 'N': return 6; default: return -1;
+    }
+  };
   while (*p) {
     while (*p == ' ') p++;
     if (!*p) break;
@@ -202,15 +222,16 @@ void Firmware::dispatch(ChannelId id, const char* cmd) {
     while (*q && *q != ' ' && ti + 1 < sizeof(tok)) tok[ti++] = *q++;
     tok[ti] = '\0';
     float v;
-    if (letter >= 'A' && letter <= 'Z' && parse_float(tok, &v)) {
-      val[letter - 'A'] = v;
-      has |= (1UL << (letter - 'A'));
+    int8_t idx = param_idx(letter);
+    if (idx >= 0 && parse_float(tok, &v)) {
+      val[idx] = v;
+      has |= (uint8_t)(1U << idx);
     }
     p = q;
     while (*p && *p != ' ') p++;
   }
-#define HAS(L) ((has >> ((L) - 'A')) & 1UL)
-#define VAL(L) (val[(L) - 'A'])
+#define HAS(L) (param_idx(L) >= 0 && ((has >> param_idx(L)) & 1U))
+#define VAL(L) (val[param_idx(L)])
 
   if (!strcmp(code, "G0") || !strcmp(code, "G1")) {
     Move m;
@@ -273,16 +294,24 @@ void Firmware::dispatch(ChannelId id, const char* cmd) {
     deferred_.owner = id;
     last_busy_ms_ = io_.millis(io_.ctx);
   } else if (!strcmp(code, "M105")) {
-    char buf[112];
-    size_t n = append_str(buf, sizeof(buf), 0, "ok ");
-    char t[80];
-    temp_line(t, sizeof(t));
-    n = append_str(buf, sizeof(buf), n, t);
+    static char buf[68];
+    size_t n = append_str(buf, sizeof(buf), 0, "ok T:");
+    n = append_fixed(buf, sizeof(buf), n, thermal_.hotend_c(), 1);
+    n = append_str(buf, sizeof(buf), n, " /");
+    n = append_fixed(buf, sizeof(buf), n, thermal_.hotend_target(), 1);
+    n = append_str(buf, sizeof(buf), n, " B:");
+    n = append_fixed(buf, sizeof(buf), n, thermal_.bed_c(), 1);
+    n = append_str(buf, sizeof(buf), n, " /");
+    n = append_fixed(buf, sizeof(buf), n, thermal_.bed_target(), 1);
+    n = append_str(buf, sizeof(buf), n, " @:");
+    n = append_int(buf, sizeof(buf), n, (long)(thermal_.hotend_duty() * 127.0f));
+    n = append_str(buf, sizeof(buf), n, " B@:");
+    n = append_int(buf, sizeof(buf), n, (long)(thermal_.bed_duty() * 127.0f));
     n = append_str(buf, sizeof(buf), n, " F:");
     n = append_int(buf, sizeof(buf), n, (long)(thermal_.fan_rpm() + 0.5f));
     n = append_str(buf, sizeof(buf), n, " /");
     n = append_int(buf, sizeof(buf), n, (long)(thermal_.fan_target_rpm() + 0.5f));
-    n = append_str(buf, sizeof(buf), n, thermal_.halted() ? " S:H" : " S:R");
+    append_str(buf, sizeof(buf), n, thermal_.halted() ? " S:H" : " S:R");
     reply(id, buf);
   } else if (!strcmp(code, "M106")) {
     thermal_.set_fan_command((HAS('S') ? VAL('S') : 255.0f) / 255.0f);

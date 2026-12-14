@@ -40,7 +40,7 @@ from fault_injector.scenario import FAULT_KINDS  # noqa: E402
 from printer_plant.models import Fan, FanParams, ThermalParams, ThermalZone, apply_plant_fault  # noqa: E402
 from sensor_emulator.sensing import TachChannel, ThermistorChannel, apply_sensor_fault  # noqa: E402
 
-FRAME_PERIOD_S = 0.05
+FRAME_PERIOD_S = 0.2
 ACK_TIMEOUT_S = 1.0
 HELP = """bridge commands:
   !hotend 260            set the true hotend temperature once (the UNO must bring it back)
@@ -380,7 +380,7 @@ def main() -> None:
     print("Type !help for the bridge commands. Ctrl+C or !q to quit.")
     bridge = PlantLinkBridge(link, mirror)
     try:
-        bridge.run(console_fd=sys.stdin.fileno(), settle_s=2.0)
+        bridge.run(console_fd=sys.stdin.fileno(), settle_s=3.5)
     except KeyboardInterrupt:
         pass
     print("bridge stopped")

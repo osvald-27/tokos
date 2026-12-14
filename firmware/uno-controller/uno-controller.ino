@@ -40,11 +40,15 @@ void setup() {
   analogWrite(PIN_FAN, 0);
   Serial.begin(19200);
   espSerial.begin(19200);
+  pinMode(PIN_ESP_RX, INPUT_PULLUP);
   Serial.println(F("# Tokos UNO 0.1 ready"));
 }
 
 void loop() {
-  while (Serial.available() > 0) firmware.on_console_byte((char)Serial.read());
-  while (espSerial.available() > 0) firmware.on_esp_byte((char)espSerial.read());
+  if (Serial.available() > 0) {
+    while (Serial.available() > 0) firmware.on_console_byte((char)Serial.read());
+  } else {
+    while (espSerial.available() > 0) firmware.on_esp_byte((char)espSerial.read());
+  }
   firmware.poll();
 }
