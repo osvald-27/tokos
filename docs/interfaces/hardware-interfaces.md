@@ -51,8 +51,10 @@ The Wi-Fi name and password, and the device key, live in a file called `secrets.
 
 ---
 
+---
+
 ## Verified Hardware Calibration (UNO <-> ESP32)
 
 * **Unified Serial Rate:** All links (`USB <-> UNO`, `UNO <-> ESP32`, `plant_link_bridge.py`) run at **`9600` real baud** (`19200` in UNO `Serial`/`SoftwareSerial` code due to the 8 MHz internal clock).
-* **UNO UART Pins:** `D10` (`PIN_ESP_RX`, configured with `INPUT_PULLUP`) and `D9` (`PIN_ESP_TX`, routed through a `5V -> 3.3V` resistor voltage divider into ESP32 `GPIO 16 / RX2`).
+* **UNO Runtime UART Pins:** `D10` (`PIN_ESP_RX`, configured with `INPUT_PULLUP`, wired directly to `ESP32 TX2 / GPIO 17`) and `D9` (`PIN_ESP_TX`, routed through a `5V -> 3.3V` resistor voltage divider into `ESP32 RX2 / GPIO 16`).
 * **ICSP Reserved Pins:** `D11`, `D12`, `D13`, and `RESET` are reserved exclusively for ESP32 `ArduinoISP` flashing.
