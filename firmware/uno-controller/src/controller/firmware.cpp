@@ -72,10 +72,6 @@ void Firmware::on_byte(ChannelId id, char c) {
 void Firmware::on_line(ChannelId id, const char* line) {
   // Ignore echoed UNO replies ("ok", "echo:", "Error:", "A ", fragments) on damaged/looped RX lines.
   // Valid inbound frames/commands always begin with S (sensor), G/M (G-code), or N (line-numbered G-code).
-  char first = line[0];
-  if (first >= 'a' && first <= 'z') first = (char)(first - 32);
-  if (first != 'S' && first != 'G' && first != 'M' && first != 'N') return;
-
   if (id == kConsole) {
     SensorFrame f;
     FrameResult r = parse_sensor_frame(line, &f);

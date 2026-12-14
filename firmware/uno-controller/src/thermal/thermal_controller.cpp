@@ -1,3 +1,6 @@
+#ifdef ARDUINO
+#include <avr/pgmspace.h>
+#endif
 #include "thermal_controller.h"
 
 namespace tokos {
@@ -28,6 +31,22 @@ ThermalController::ThermalController(const ThermalConfig& cfg)
       waiting_since_ms_(0) {}
 
 const char* ThermalController::halt_text() const {
+#ifdef ARDUINO
+  static char buf[36];
+  PGM_P p = PSTR("");
+  switch (halt_) {
+    case HALT_THERMISTOR: p = PSTR("Thermistor invalid (open circuit)"); break;
+    case HALT_MAXTEMP_HOTEND: p = PSTR("MAXTEMP triggered (hotend)"); break;
+    case HALT_MAXTEMP_BED: p = PSTR("MAXTEMP triggered (bed)"); break;
+    case HALT_HEATING_HOTEND: p = PSTR("Heating failed (hotend)"); break;
+    case HALT_HEATING_BED: p = PSTR("Heating failed (bed)"); break;
+    case HALT_SENSOR_TIMEOUT: p = PSTR("Sensor frames stopped"); break;
+    case HALT_ESTOP: p = PSTR("Emergency stop (M112)"); break;
+    default: break;
+  }
+  strcpy_P(buf, p);
+  return buf;
+#else
   switch (halt_) {
     case HALT_THERMISTOR: return "Thermistor invalid (open circuit)";
     case HALT_MAXTEMP_HOTEND: return "MAXTEMP triggered (hotend)";
@@ -38,6 +57,7 @@ const char* ThermalController::halt_text() const {
     case HALT_ESTOP: return "Emergency stop (M112)";
     default: return "";
   }
+#endif
 }
 
 void ThermalController::halt(HaltReason r) {
