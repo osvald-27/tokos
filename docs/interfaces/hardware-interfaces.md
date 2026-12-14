@@ -3,10 +3,10 @@
 ## What is connected to what
 
     Laptop (Gazebo, ROS 2, server)
-       |  USB cable: power, uploading, and the plant link at 115200 baud
+       |  USB cable: power, uploading, and the plant link at 9600 baud
        v
     Arduino UNO
-       |  two wires and a shared ground: software serial at 19200 baud
+       |  two wires and a shared ground: software serial at 9600 baud
        v
     ESP32 DevKit V1 (its own USB cable to the laptop: power and uploading only)
        |  Wi-Fi to the phone hotspot
@@ -19,7 +19,7 @@ The ESP32-CAM is not fitted. See contracts/protocols/esp32-vision/camera-not-fit
 
 The UNO has one hardware serial port and it is shared with the USB cable. The USB cable is used for the plant link and for uploading sketches. So the ESP32 link uses two ordinary pins with the SoftwareSerial library. As a bonus the sketch can be uploaded while the ESP32 stays wired.
 
-19200 baud is chosen because SoftwareSerial on a UNO is not reliable at high speeds. Telemetry lines are short and sent a few times per second, so this speed is enough.
+9600 baud is chosen because SoftwareSerial on a UNO is not reliable at high speeds. Telemetry lines are short and sent a few times per second, so this speed is enough.
 
 ## Wiring: UNO and ESP32
 

@@ -120,3 +120,13 @@ To keep our source directories clean and avoid committing hundreds of megabytes 
   * `tools/code-generation/`: Scripts that generate C headers and TypeScript types from `contracts/`.
   * `tools/development/`: Local environment setup scripts (including `setup-idf.sh`).
   * `tools/protocol-testing/`: CLI scripts and mock packet generators for testing serial and MQTT links.
+
+---
+
+## 4. Hardware & Embedded Cautions (Read Before Wiring or Flashing)
+
+* **Always Connect `GND` First and Disconnect `GND` Last:** Never connect signal wires (`TX/RX`, `SPI`, `RESET`) between the 5V Arduino UNO and 3.3V ESP32 without sharing a common `GND` rail first. Missing ground causes parasitic back-powering through the ESP32's internal ESD protection diodes and can permanently damage GPIOs.
+* **Protect 3.3V ESP32 Inputs from 5V UNO Outputs:** ESP32 GPIOs are **not 5V-tolerant**. Any line driven by the UNO into the ESP32—specifically **UNO `D12` (`MISO`) -> ESP32 `D19`** during ISP flashing and **UNO `D9` (`TX`) -> ESP32 `GPIO 16` (`RX2`)** during runtime UART—must pass through a resistor voltage divider (`5V` -> `~3.3V`).
+* **Keep UNO Pins `11`, `12`, `13`, and `RESET` Free:** These pins form the ICSP programming bus. Never assign project sensors or `SoftwareSerial` lines to `D11–D13` (use `D10` RX / `D9` TX for the ESP32 UART link).
+* **Unified `9600` Baud Rate & 8 MHz UNO Clock:** Because the physical UNO runs at 8 MHz (half of 16 MHz), `19200` in UNO `Serial`/`SoftwareSerial` code equals **`9600` real baud** on the wire. Keep all host scripts (`plant_link_bridge.py`), Serial Monitors, and ESP32 UART tasks set to **`9600` baud**, and multiply `millis()` by `2` on the UNO.
+* **Unplug Programmer Wires Before Runtime Testing:** ESP32 `RX2` (`GPIO 16`) is shared between the `ArduinoISP` `RESET` line and `UART_NUM_2` RX. Disconnect the programmer jumpers from the UNO after `Upload Using Programmer` completes.

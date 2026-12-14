@@ -49,3 +49,5 @@ core.*
 # python and test leftovers
 __pycache__/
 .pytest_cache/
+to_gemini
+firmware/uno-controller/tests/native/build/
