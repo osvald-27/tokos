@@ -155,14 +155,9 @@
       </axis>
     </joint>
 
-    <joint name="specimen_joint" type="prismatic">
+    <joint name="specimen_fix" type="fixed">
       <parent>bed</parent>
       <child>print_specimen</child>
-      <axis>
-        <xyz>0 0 1</xyz>
-        <limit><lower>-0.03</lower><upper>0.20</upper><effort>20</effort><velocity>0.2</velocity></limit>
-        <dynamics><damping>5</damping></dynamics>
-      </axis>
     </joint>
 
     <joint name="z_joint" type="prismatic">
@@ -217,12 +212,6 @@
       <topic>/tokos/z/cmd_pos</topic>
       <p_gain>4000</p_gain><i_gain>0</i_gain><d_gain>150</d_gain>
       <cmd_max>300</cmd_max><cmd_min>-300</cmd_min>
-    </plugin>
-    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
-      <joint_name>specimen_joint</joint_name>
-      <topic>/tokos/sim/specimen_z/cmd_pos</topic>
-      <p_gain>500</p_gain><i_gain>0</i_gain><d_gain>20</d_gain>
-      <cmd_max>20</cmd_max><cmd_min>-20</cmd_min>
     </plugin>
 
     <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">

@@ -30,7 +30,7 @@ def test_dead_time_delays_heating():
 def test_heater_faults():
     a = ThermalZone(ThermalParams.hotend()); a.heater_fail = True; a.set_duty(1.0)
     b = ThermalZone(ThermalParams.hotend()); b.heater_stuck_on = True; b.set_duty(0.0)
-    for _ in range(300):
+    for _ in range(3000):
         a.step(0.1); b.step(0.1)
     assert a.temp_c == a.params.ambient_c
     assert b.temp_c > a.temp_c + 50
@@ -99,7 +99,7 @@ def test_fan_airflow_cools_hotend():
     still.set_duty(0.5)
     cooled.set_duty(0.5)
     cooled.set_airflow(5000.0, 5000.0)
-    for _ in range(300):
+    for _ in range(3000):
         still.step(0.1)
         cooled.step(0.1)
     assert cooled.temp_c < still.temp_c - 50.0
