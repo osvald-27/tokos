@@ -8,6 +8,8 @@
 #include "printer_interface.h"
 #include "network_manager.h"
 #include "telemetry.h"
+#include "command_client.h"
+#include "fault_manager.h"
 
 static const char *TAG = "TOKOS_MAIN";
 
@@ -23,6 +25,7 @@ void app_main(void) {
 
     tokos_state_init(TOKOS_CAM_FITTED != 0);
     printer_interface_start();
+    fault_manager_start();
 
     tokos_net_config_t net_cfg = {
         .wifi_ssid  = TOKOS_WIFI_SSID,
@@ -33,4 +36,5 @@ void app_main(void) {
     };
     network_manager_start(&net_cfg);
     telemetry_publisher_start();
+    command_client_start();
 }
