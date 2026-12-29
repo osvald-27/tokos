@@ -10,13 +10,13 @@ static const float kHomingFeed = 30.0f;
 static const float kDefaultFeed = 50.0f;
 static const float kMaxFeed = 150.0f;
 
-static bool starts_with_ci(const char* s, const char* prefix) {
-  while (*prefix) {
-    char a = *s++, b = *prefix++;
+static bool is_code_ci(const char* s, const char* code) {
+  while (*code) {
+    char a = *s++, b = *code++;
     if (a >= 'a' && a <= 'z') a = (char)(a - 32);
     if (a != b) return false;
   }
-  return true;
+  return *s == '\0' || *s == ' ' || *s == '\t';
 }
 
 Firmware::Firmware(const FirmwareIo& io)
@@ -86,14 +86,14 @@ void Firmware::on_line(ChannelId id, const char* line) {
   }
   ParsedLine p;
   if (!parse_command_line(line, &p)) return;
-  if (starts_with_ci(p.command, "M112")) {
+  if (is_code_ci(p.command, "M112")) {
     do_halt(HALT_ESTOP);
     return;
   }
-  bool immediate = (id == kConsole) && (starts_with_ci(p.command, "M105") ||
-                                        starts_with_ci(p.command, "M114") ||
-                                        starts_with_ci(p.command, "M115") ||
-                                        starts_with_ci(p.command, "M410"));
+  bool immediate = (id == kConsole) && (is_code_ci(p.command, "M105") ||
+                                        is_code_ci(p.command, "M114") ||
+                                        is_code_ci(p.command, "M115") ||
+                                        is_code_ci(p.command, "M410"));
   Channel& ch = ch_[id];
   if (!immediate && (deferred_.kind != kNone || ch.qcount > 0)) {
     if (ch.qcount >= kQueueDepth || strlen(line) >= kQueueLine) {
@@ -124,8 +124,8 @@ void Firmware::apply_outputs() {
 
 void Firmware::do_halt(HaltReason r) {
   thermal_.halt(r);
-  announce_halt();
   apply_outputs();
+  announce_halt();
 }
 
 void Firmware::announce_halt() {
@@ -149,7 +149,7 @@ void Firmware::execute(ChannelId id, const char* line) {
     ParsedLine p;
     if (!parse_command_line(line, &p)) return;
     Channel& ch = ch_[id];
-    bool is_m999 = starts_with_ci(p.command, "M999");
+    bool is_m999 = is_code_ci(p.command, "M999");
     if (thermal_.halted() && !is_m999) {
       reply(id, "Error:Printer halted. kill() called!");
       return;
@@ -162,7 +162,7 @@ void Firmware::execute(ChannelId id, const char* line) {
       resend(id, "checksum mismatch");
       return;
     }
-    if (p.has_line_no && !starts_with_ci(p.command, "M110")) {
+    if (p.has_line_no && !is_code_ci(p.command, "M110")) {
       if (p.line_no != ch.last_line_no + 1) {
         resend(id, "Line Number is not Last Line Number+1");
         return;

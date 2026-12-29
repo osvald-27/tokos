@@ -315,9 +315,19 @@ static void test_sensor_timeout_halts_only_when_armed() {
 
 static void test_m112_is_immediate_even_while_waiting() {
   Rig r;
+  r.send_esp("M1120");
+  CHECK(!r.fw.thermal().halted());
+  CHECK(r.saw(r.esp, "echo:Unknown command:"));
+  r.esp.clear();
   r.send_esp("M109 S200");
-  r.send_esp("M112");
+  r.send_esp("G1 X10 F600");
+  r.send_esp("G1 X20 F600");
+  r.send_esp("G1 X30 F600");  // overflows RX queue, M112 must still bypass it
+  char estop[32];
+  snprintf(estop, sizeof estop, "N1 M112*%d", (int)xor_checksum("N1 M112", 7));
+  r.send_esp(estop);
   CHECK(r.fw.thermal().halted() && r.fw.thermal().halt_reason() == HALT_ESTOP);
+  CHECK(r.hd == 0.0f && r.bd == 0.0f && r.fp == 0.0f);
 }
 
 // ---------- commands ----------

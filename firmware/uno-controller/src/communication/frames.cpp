@@ -74,7 +74,7 @@ bool parse_command_line(const char* raw, ParsedLine* out) {
   out->checksum_ok = false;
   out->command[0] = '\0';
 
-  char text[96];
+  char text[64];
   size_t n = 0;
   while (raw[n] && raw[n] != '\r' && raw[n] != '\n' && raw[n] != ';' && n + 1 < sizeof(text)) {
     text[n] = raw[n];
