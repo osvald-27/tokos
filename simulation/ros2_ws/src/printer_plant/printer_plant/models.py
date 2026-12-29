@@ -19,22 +19,33 @@ class ThermalParams:
     ambient_c: float = 25.0
     heat_capacity_j_per_k: float = 12.0
     loss_w_per_k: float = 0.04
+    fan_cooling_w_per_k: float = 0.0
     max_power_w: float = 40.0
     dead_time_s: float = 1.0
 
     @staticmethod
     def hotend() -> "ThermalParams":
-        return ThermalParams(heat_capacity_j_per_k=12.0, loss_w_per_k=0.04,
-                             max_power_w=40.0, dead_time_s=1.0)
+        return ThermalParams(
+            heat_capacity_j_per_k=12.0,
+            loss_w_per_k=0.04,
+            fan_cooling_w_per_k=0.025,
+            max_power_w=40.0,
+            dead_time_s=1.0,
+        )
 
     @staticmethod
     def bed() -> "ThermalParams":
-        return ThermalParams(heat_capacity_j_per_k=800.0, loss_w_per_k=1.2,
-                             max_power_w=150.0, dead_time_s=3.0)
+        return ThermalParams(
+            heat_capacity_j_per_k=800.0,
+            loss_w_per_k=1.2,
+            fan_cooling_w_per_k=0.0,
+            max_power_w=150.0,
+            dead_time_s=3.0,
+        )
 
 
 class ThermalZone:
-    """One heated body: C dT/dt = P * duty - k (T - ambient), with a dead time on the duty.
+    """One heated body: C dT/dt = P * duty - (k + k_fan * fan_frac) * (T - ambient).
 
     The update uses the exact solution for one step, so it stays stable for any step size.
     """
@@ -45,11 +56,15 @@ class ThermalZone:
         self.heater_fail = False
         self.heater_stuck_on = False
         self._duty = 0.0
+        self._fan_frac = 0.0
         self._now = 0.0
         self._history: deque[tuple[float, float]] = deque()
 
     def set_duty(self, duty: float) -> None:
         self._duty = _clamp(duty, 0.0, 1.0)
+
+    def set_airflow(self, fan_rpm: float, rpm_max: float = 5000.0) -> None:
+        self._fan_frac = _clamp(fan_rpm / max(rpm_max, 1.0), 0.0, 1.0)
 
     def effective_duty(self) -> float:
         if self.heater_stuck_on:
@@ -70,8 +85,9 @@ class ThermalZone:
             self._history.popleft()
         p = self.params
         power = p.max_power_w * self.effective_duty()
-        t_inf = p.ambient_c + power / p.loss_w_per_k
-        decay = math.exp(-p.loss_w_per_k * dt / p.heat_capacity_j_per_k)
+        effective_loss = p.loss_w_per_k + p.fan_cooling_w_per_k * self._fan_frac
+        t_inf = p.ambient_c + power / effective_loss
+        decay = math.exp(-effective_loss * dt / p.heat_capacity_j_per_k)
         self.temp_c = t_inf + (self.temp_c - t_inf) * decay
         self._now += dt
         return self.temp_c

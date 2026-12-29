@@ -14,11 +14,12 @@ setup(
     zip_safe=True,
     maintainer='Tokos',
     maintainer_email='dev@tokos.invalid',
-    description='Software UNO: line protocol, planner, heater PID, safety halts',
+    description='Software UNO and HIL serial plant-link bridge',
     license='TODO set license',
     entry_points={
         'console_scripts': [
             'controller_node = controller_emulator.controller_node:main',
+            'plant_link_node = controller_emulator.plant_link_node:main',
         ],
     },
 )

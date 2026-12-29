@@ -25,6 +25,11 @@
         <geometry><box><size>0.03 0.05 0.40</size></box></geometry>
         <material><ambient>0.55 0.55 0.58 1</ambient><diffuse>0.55 0.55 0.58 1</diffuse></material>
       </visual>
+      <visual name="top_crossbar">
+        <pose>0 0 0.40 0 0 0</pose>
+        <geometry><box><size>0.41 0.04 0.03</size></box></geometry>
+        <material><ambient>0.35 0.35 0.40 1</ambient><diffuse>0.35 0.35 0.40 1</diffuse></material>
+      </visual>
     </link>
 
     <link name="bed">
@@ -41,6 +46,24 @@
       <collision name="plate">
         <geometry><box><size>0.22 0.22 0.01</size></box></geometry>
       </collision>
+      <visual name="bed_center_marker">
+        <pose>0 0 0.0052 0 0 0</pose>
+        <geometry><box><size>0.06 0.06 0.0005</size></box></geometry>
+        <material><ambient>0.85 0.85 0.90 1</ambient><diffuse>0.85 0.85 0.90 1</diffuse></material>
+      </visual>
+    </link>
+
+    <link name="print_specimen">
+      <pose>0 0 0.065 0 0 0</pose>
+      <gravity>false</gravity>
+      <inertial>
+        <mass>0.05</mass>
+        <inertia><ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+      <visual name="part">
+        <geometry><box><size>0.03 0.03 0.02</size></box></geometry>
+        <material><ambient>0.95 0.42 0.08 1</ambient><diffuse>0.95 0.42 0.08 1</diffuse></material>
+      </visual>
     </link>
 
     <link name="gantry">
@@ -132,6 +155,16 @@
       </axis>
     </joint>
 
+    <joint name="specimen_joint" type="prismatic">
+      <parent>bed</parent>
+      <child>print_specimen</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>-0.03</lower><upper>0.20</upper><effort>20</effort><velocity>0.2</velocity></limit>
+        <dynamics><damping>5</damping></dynamics>
+      </axis>
+    </joint>
+
     <joint name="z_joint" type="prismatic">
       <parent>frame</parent>
       <child>gantry</child>
@@ -184,6 +217,12 @@
       <topic>/tokos/z/cmd_pos</topic>
       <p_gain>4000</p_gain><i_gain>0</i_gain><d_gain>150</d_gain>
       <cmd_max>300</cmd_max><cmd_min>-300</cmd_min>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>specimen_joint</joint_name>
+      <topic>/tokos/sim/specimen_z/cmd_pos</topic>
+      <p_gain>500</p_gain><i_gain>0</i_gain><d_gain>20</d_gain>
+      <cmd_max>20</cmd_max><cmd_min>-20</cmd_min>
     </plugin>
 
     <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">

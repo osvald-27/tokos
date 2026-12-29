@@ -1,4 +1,4 @@
-"""ROS 2 wrapper around the plant models. Uses simulation time."""
+"""ROS 2 wrapper around the plant models. Supports sim-time and real-time HIL."""
 import json
 
 import rclpy
@@ -46,9 +46,11 @@ class PlantNode(Node):
         if dt <= 0.0:
             return
         self._last = now
+        rpm = self.fan.step(dt)
+        self.hotend.set_airflow(rpm, self.fan.params.rpm_max)
         self.pub_hotend.publish(Float64(data=self.hotend.step(dt)))
         self.pub_bed.publish(Float64(data=self.bed.step(dt)))
-        self.pub_fan.publish(Float64(data=self.fan.step(dt)))
+        self.pub_fan.publish(Float64(data=rpm))
 
 
 def main() -> None:

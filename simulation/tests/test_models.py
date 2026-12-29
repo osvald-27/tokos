@@ -90,3 +90,16 @@ def test_every_scenario_file_loads_and_uses_contract_faults():
         events = load_events(str(f))
         assert all(e.fault in FAULT_KINDS for e in events)
         assert [e.at_s for e in events] == sorted(e.at_s for e in events)
+
+
+def test_fan_airflow_cools_hotend():
+    p = ThermalParams(heat_capacity_j_per_k=12.0, loss_w_per_k=0.04, fan_cooling_w_per_k=0.025, dead_time_s=0.0)
+    still = ThermalZone(p)
+    cooled = ThermalZone(p)
+    still.set_duty(0.5)
+    cooled.set_duty(0.5)
+    cooled.set_airflow(5000.0, 5000.0)
+    for _ in range(300):
+        still.step(0.1)
+        cooled.step(0.1)
+    assert cooled.temp_c < still.temp_c - 50.0
