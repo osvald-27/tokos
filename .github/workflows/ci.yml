@@ -1,0 +1,34 @@
+name: Tokos Sprint CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  uno-native-tests:
+    name: UNO Firmware Native Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run UNO Native Test Suite
+        run: |
+          if [ -f firmware/uno-controller/tests/native/run_tests.sh ]; then
+            bash firmware/uno-controller/tests/native/run_tests.sh
+          else
+            echo "Native test script not found, skipping."
+          fi
+
+  contracts-and-codegen-check:
+    name: Verify Contracts & Repo Structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Required Directories & Contracts
+        run: |
+          test -d contracts
+          test -d firmware/esp32-main
+          test -d firmware/uno-controller
+          test -d simulation
+          test -f CONTRIBUTOR_GUIDE.md
