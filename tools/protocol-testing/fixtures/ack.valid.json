@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "device_id": "tokos-printer-01",
+  "msg_id": "44444444-4444-4444-8444-444444444444",
+  "seq": 1,
+  "ts": 1797250010000,
+  "time_synced": true,
+  "type": "ack",
+  "mac": "0000000000000000000000000000000000000000000000000000000000000000",
+  "payload": {
+    "command_id": "55555555-5555-4555-8555-555555555555",
+    "kind": "DONE",
+    "status": "IDLE",
+    "flags": 3,
+    "result": {
+      "hotend": "N",
+      "bed": "N",
+      "fan": "N",
+      "sampled_at": 1797250010000
+    }
+  }
+}

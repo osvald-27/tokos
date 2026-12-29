@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "device_id": "tokos-printer-01",
+  "msg_id": "66666666-6666-4666-8666-666666666666",
+  "seq": 2,
+  "ts": 1797250015000,
+  "time_synced": true,
+  "type": "telemetry",
+  "payload": {
+    "flags": 3,
+    "hotend": { "level": "BOGUS", "temp_c": 205.4 },
+    "bed": { "level": "N", "temp_c": 60.0 },
+    "fan": { "level": "N", "rpm": 3000 },
+    "uptime_s": 50
+  }
+}
