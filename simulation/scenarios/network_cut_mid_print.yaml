@@ -1,0 +1,11 @@
+name: network_cut_mid_print
+description: Stream a full print job while cutting the network mid-print. Local printer control must complete uninterrupted and telemetry must resume on reconnect.
+host_job: warmup_and_square.gcode
+faults: []
+network_cut:
+  at_s: 150.0
+  restore_s: 260.0
+expect:
+  - {by_s: 400.0, uno_halted: false}
+  - {by_s: 400.0, job_streamed: true}
+  - {by_s: 400.0, telemetry_resumed_after_cut: true}
