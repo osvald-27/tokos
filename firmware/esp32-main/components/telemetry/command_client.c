@@ -12,6 +12,7 @@
 #include "tokos_state.h"
 #include "network_manager.h"
 #include "printer_interface.h"
+#include "gcode_streamer.h"
 
 static const char *TAG = "CMD_CLIENT";
 static uint32_t s_last_cmd_seq = 0;
@@ -229,6 +230,7 @@ static void handle_command_json(const tokos_net_config_t *cfg, const char *env_j
         tokos_state_clear_flags(TOKOS_FLAG_PAUSED);
         send_ack_envelope(cfg, command_id, "DONE", NULL, NULL);
     } else if (strcmp(cmd, "STOP") == 0) {
+        gcode_streamer_cancel();
         printer_interface_send_line("M410", 100);
         printer_interface_send_line("M104 S0", 100);
         printer_interface_send_line("M140 S0", 100);
@@ -245,8 +247,18 @@ static void handle_command_json(const tokos_net_config_t *cfg, const char *env_j
     } else if (strcmp(cmd, "SET_CONFIG") == 0) {
         send_ack_envelope(cfg, command_id, "DONE", NULL, NULL);
     } else if (strcmp(cmd, "PRINT_START") == 0) {
-        tokos_state_set_flags(TOKOS_FLAG_JOB_ACCEPTED);
-        send_ack_envelope(cfg, command_id, "ACCEPTED", NULL, NULL);
+        char job_id[48] = {0};
+        char file_url[256] = {0};
+        int64_t lines_total = 0;
+        json_extract_string(env_json, "job_id", job_id, sizeof(job_id));
+        json_extract_string(env_json, "file_url", file_url, sizeof(file_url));
+        json_extract_int64(env_json, "lines_total", &lines_total);
+        if (file_url[0] != '\0' && gcode_streamer_start_job(job_id, file_url, (uint32_t)lines_total)) {
+            tokos_state_set_flags(TOKOS_FLAG_JOB_ACCEPTED);
+            send_ack_envelope(cfg, command_id, "ACCEPTED", NULL, NULL);
+        } else {
+            send_ack_envelope(cfg, command_id, "REJECTED", "MALFORMED", NULL);
+        }
     } else {
         send_ack_envelope(cfg, command_id, "REJECTED", "UNSUPPORTED", NULL);
     }

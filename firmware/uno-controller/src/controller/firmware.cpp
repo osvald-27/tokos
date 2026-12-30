@@ -20,7 +20,7 @@ static bool is_code_ci(const char* s, const char* code) {
 }
 
 Firmware::Firmware(const FirmwareIo& io)
-    : io_(io), relative_(false), halt_announced_(false), last_poll_ms_(0), last_busy_ms_(0), started_(false) {
+    : io_(io), relative_(false), halt_announced_(false), last_poll_ms_(0), last_busy_ms_(0), last_pos_{-1.0f, -1.0f, -1.0f}, started_(false) {
   for (int i = 0; i < 2; i++) {
     ch_[i].len = 0;
     ch_[i].overflow = false;
@@ -120,6 +120,30 @@ void Firmware::handle_sensor(const SensorFrame& f) {
 
 void Firmware::apply_outputs() {
   io_.set_outputs(io_.ctx, thermal_.hotend_duty(), thermal_.bed_duty(), thermal_.fan_pwm());
+}
+
+void Firmware::feed_sensors(float hotend_c, float bed_c, float fan_rpm, float ambient_c) {
+  Reading r = {hotend_c, bed_c, fan_rpm, ambient_c};
+  thermal_.on_reading(io_.millis(io_.ctx), r);
+  announce_halt();
+  apply_outputs();
+}
+
+void Firmware::notify_position_if_changed() {
+  if (!io_.on_position) return;
+  const float* p = motion_.position();
+  float dx = p[0] - last_pos_[0];
+  float dy = p[1] - last_pos_[1];
+  float dz = p[2] - last_pos_[2];
+  if (dx < 0.0f) dx = -dx;
+  if (dy < 0.0f) dy = -dy;
+  if (dz < 0.0f) dz = -dz;
+  if (dx > 0.05f || dy > 0.05f || dz > 0.05f) {
+    last_pos_[0] = p[0];
+    last_pos_[1] = p[1];
+    last_pos_[2] = p[2];
+    io_.on_position(io_.ctx, p[0], p[1], p[2]);
+  }
 }
 
 void Firmware::do_halt(HaltReason r) {
@@ -431,7 +455,10 @@ void Firmware::poll() {
   float dt = (float)(uint32_t)(now - last_poll_ms_) / 1000.0f;
   last_poll_ms_ = now;
   if (dt > 0.5f) dt = 0.5f;
-  if (!thermal_.halted()) motion_.advance(dt);
+  if (!thermal_.halted()) {
+    motion_.advance(dt);
+    notify_position_if_changed();
+  }
   thermal_.check_timeout(now);
   if (thermal_.halted()) {
     announce_halt();

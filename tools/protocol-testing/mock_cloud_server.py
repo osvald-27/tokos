@@ -1,12 +1,12 @@
 """Temporary contract-compliant HTTP server for Tokos IoT development.
 
 Implements contracts/protocols/cloud-edge/lan-http.md on port 8080 so esp32-main
-can publish telemetry/events, long-poll for signed commands, and send acks before
-apps/cloud-server is built.
+can publish telemetry/events/progress, long-poll for signed commands, download
+.gcode files, and send acks—plus serves a mobile-friendly operator dashboard on GET /.
 
 Run from the repo root:
     python3 tools/protocol-testing/mock_cloud_server.py
-    python3 tools/protocol-testing/mock_cloud_server.py --port 8080 --device-key dev-secret-key
+    python3 tools/protocol-testing/mock_cloud_server.py --port 8080 --device-key tokos-dev-key
 """
 from __future__ import annotations
 
@@ -26,8 +26,10 @@ from typing import Any
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 SCHEMAS_DIR = os.path.join(ROOT, "contracts", "schemas")
+DEFAULT_GCODE_PATH = os.path.join(ROOT, "simulation", "scenarios", "warmup_and_square.gcode")
 
 MAX_BODY_BYTES = 4096
+MAX_GCODE_UPLOAD_BYTES = 512 * 1024
 MAX_WAIT_SECONDS = 20
 
 VALID_LEVELS = {"H", "N", "L", "U"}
@@ -253,20 +255,198 @@ def validate_ack(doc: Any) -> str | None:
             return "result.shape invalid"
     return None
 
+
+def _clean_gcode_stats(raw_text: str) -> tuple[str, int, str]:
+    cleaned_lines: list[str] = []
+    for raw in raw_text.splitlines():
+        line = raw.split(";", 1)[0].strip()
+        if line:
+            cleaned_lines.append(line)
+    normalized = "\n".join(cleaned_lines) + ("\n" if cleaned_lines else "")
+    sha = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    return normalized, len(cleaned_lines), sha
+
+
+OPERATOR_HTML = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tokos Edge Print Console</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background:#0f172a; color:#f8fafc; margin:0; padding:16px; }
+  .wrap { max-width:540px; margin:0 auto; }
+  h1 { font-size:1.35rem; margin:0 0 12px; display:flex; justify-content:space-between; align-items:center; }
+  .badge { padding:4px 10px; border-radius:999px; font-size:0.85rem; background:#1e293b; border:1px solid #334155; }
+  .card { background:#1e293b; border:1px solid #334155; border-radius:12px; padding:14px; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; text-align:center; }
+  .metric { background:#0f172a; border-radius:8px; padding:10px 6px; }
+  .metric .lbl { font-size:0.75rem; color:#94a3b8; }
+  .metric .val { font-size:1.1rem; font-weight:700; margin-top:4px; }
+  .btns { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:10px; }
+  button, select, input[type=file] { width:100%; box-sizing:border-box; padding:11px; border-radius:8px; border:1px solid #475569; background:#0f172a; color:#f8fafc; font-size:0.95rem; }
+  button { cursor:pointer; font-weight:600; background:#2563eb; border-color:#2563eb; }
+  button.sec { background:#334155; border-color:#475569; }
+  button.warn { background:#d97706; border-color:#d97706; }
+  button.danger { background:#dc2626; border-color:#dc2626; grid-column:span 2; }
+  .bar { height:10px; background:#0f172a; border-radius:999px; overflow:hidden; margin-top:8px; }
+  .bar > div { height:100%; background:#22c55e; width:0%; transition:width 0.3s; }
+  .muted { color:#94a3b8; font-size:0.82rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Tokos Printer <span class="badge" id="st">OFFLINE</span></h1>
+  <div class="card">
+    <div class="grid">
+      <div class="metric"><div class="lbl">Hotend</div><div class="val" id="hot">--</div></div>
+      <div class="metric"><div class="lbl">Bed</div><div class="val" id="bed">--</div></div>
+      <div class="metric"><div class="lbl">Fan</div><div class="val" id="fan">--</div></div>
+    </div>
+    <div class="bar"><div id="progBar"></div></div>
+    <div class="muted" id="progTxt" style="margin-top:6px;">Job progress: idle</div>
+  </div>
+  <div class="card">
+    <div class="muted" style="margin-bottom:6px;">1. Select or Upload G-code</div>
+    <select id="fileSel" style="margin-bottom:8px;"></select>
+    <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:10px;">
+      <input type="file" id="fileUp" accept=".gcode,.gco,.g,text/plain">
+      <button class="sec" onclick="uploadGcode()">Upload</button>
+    </div>
+    <div class="btns">
+      <button onclick="startPrint()">Start Print</button>
+      <button class="sec" onclick="sendCmd('FULLCHECK')">Full Check</button>
+      <button class="warn" onclick="sendCmd('PAUSE')">Pause</button>
+      <button class="sec" onclick="sendCmd('RESUME')">Resume</button>
+      <button class="sec" onclick="sendCmd('ACK_TERMINAL')">Reset Terminal</button>
+      <button class="sec" onclick="sendCmd('SHAPE_CHECK')">Shape Check</button>
+      <button class="danger" onclick="sendCmd('STOP')">EMERGENCY STOP</button>
+    </div>
+    <div class="muted" id="msg" style="margin-top:10px;">Ready</div>
+  </div>
+</div>
+<script>
+const DEV = 'tokos-printer-01';
+function statusFromFlags(f) {
+  if ((f & 1) === 0) return 'OFF';
+  if (f & (64 | 2048)) return 'FAULT';
+  if (f & 256) return 'FAILED';
+  if (f & 128) return 'COMPLETED';
+  if (f & 512) return 'CANCELED';
+  if (f & 32) return 'PAUSED';
+  if (f & 16) return 'PRINTING';
+  if (f & 8) return 'INIT';
+  if (f & 2) return 'H_CHECK';
+  if (f & 4) return 'IDLE';
+  return 'UNKNOWN';
+}
+async function refreshFiles() {
+  const r = await fetch('/_operator/files');
+  const d = await r.json();
+  const sel = document.getElementById('fileSel');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  for (const f of d.files) {
+    const opt = document.createElement('option');
+    opt.value = f.file_id;
+    opt.textContent = `${f.name} (${f.lines_total} lines)`;
+    sel.appendChild(opt);
+  }
+  if (prev) sel.value = prev;
+}
+async function uploadGcode() {
+  const inp = document.getElementById('fileUp');
+  if (!inp.files.length) return;
+  const file = inp.files[0];
+  const txt = await file.text();
+  const r = await fetch('/_operator/upload?name=' + encodeURIComponent(file.name), {
+    method: 'POST', headers: {'Content-Type': 'text/plain'}, body: txt
+  });
+  const d = await r.json();
+  document.getElementById('msg').textContent = r.ok ? `Uploaded ${d.file.name} (${d.file.lines_total} lines)` : d.message;
+  await refreshFiles();
+  if (r.ok) document.getElementById('fileSel').value = d.file.file_id;
+}
+async function startPrint() {
+  const fileId = document.getElementById('fileSel').value;
+  if (!fileId) return;
+  const r = await fetch('/_operator/start_print', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({device_id: DEV, file_id: fileId})
+  });
+  const d = await r.json();
+  document.getElementById('msg').textContent = r.ok ? `Queued PRINT_START (${d.lines_total} lines)` : d.message;
+}
+async function sendCmd(command) {
+  const r = await fetch('/_operator/commands', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({device_id: DEV, command})
+  });
+  const d = await r.json();
+  document.getElementById('msg').textContent = r.ok ? `Queued ${command} (seq=${d.queued.seq})` : d.message;
+}
+async function pollState() {
+  try {
+    const r = await fetch('/_operator/state');
+    const d = await r.json();
+    const dev = d.devices[DEV];
+    if (!dev || !dev.latest_telemetry) return;
+    const p = dev.latest_telemetry.payload;
+    document.getElementById('st').textContent = statusFromFlags(p.flags);
+    document.getElementById('hot').textContent = `${p.hotend.temp_c.toFixed(1)} / ${p.hotend.target_c.toFixed(0)}°C`;
+    document.getElementById('bed').textContent = `${p.bed.temp_c.toFixed(1)} / ${p.bed.target_c.toFixed(0)}°C`;
+    document.getElementById('fan').textContent = `${Math.round(p.fan.rpm)} rpm`;
+    const prog = dev.progress;
+    if (prog && prog.lines_total > 0) {
+      const pct = Math.min(100, Math.round((prog.lines_acked * 100) / prog.lines_total));
+      document.getElementById('progTxt').textContent = `Job: ${prog.lines_acked} / ${prog.lines_total} lines (${pct}%)`;
+      document.getElementById('progBar').style.width = pct + '%';
+    }
+  } catch (e) {}
+}
+refreshFiles();
+setInterval(pollState, 1500);
+pollState();
+</script>
+</body>
+</html>
+"""
+
+
 class MockCloudState:
-    """Thread-safe in-memory store for devices, deduplication, and command queues."""
+    """Thread-safe in-memory store for devices, G-code files, deduplication, and command queues."""
 
     def __init__(self, device_key: str, verify_mac: bool = False) -> None:
         self.device_key = device_key
         self.verify_mac = verify_mac
         self.lock = threading.Lock()
         self.cond = threading.Condition(self.lock)
-        # device_id -> {direction -> {seq: response_dict}}
         self.seen: dict[str, dict[str, dict[int, dict[str, Any]]]] = {}
-        # device_id -> list of command envelopes (ordered by cmd_seq = envelope["seq"])
         self.commands: dict[str, list[dict[str, Any]]] = {}
         self.next_cmd_seq: dict[str, int] = {}
         self.devices: dict[str, dict[str, Any]] = {}
+        self.gcode_files: dict[str, dict[str, Any]] = {}
+
+        if os.path.exists(DEFAULT_GCODE_PATH):
+            with open(DEFAULT_GCODE_PATH, encoding="utf-8") as fh:
+                self.store_gcode("warmup_and_square.gcode", fh.read(), file_id="demo-square")
+
+    def store_gcode(self, name: str, raw_text: str, file_id: str | None = None) -> dict[str, Any]:
+        normalized, lines_total, sha = _clean_gcode_stats(raw_text)
+        if lines_total < 1:
+            raise ValueError("G-code file has no executable lines")
+        fid = file_id or uuid.uuid4().hex[:12]
+        entry = {
+            "file_id": fid,
+            "name": os.path.basename(name) or f"{fid}.gcode",
+            "content": normalized,
+            "size_bytes": len(normalized.encode("utf-8")),
+            "lines_total": lines_total,
+            "sha256": sha,
+        }
+        with self.lock:
+            self.gcode_files[fid] = entry
+        return {k: v for k, v in entry.items() if k != "content"}
 
     def _device(self, device_id: str) -> dict[str, Any]:
         if device_id not in self.devices:
@@ -275,6 +455,7 @@ class MockCloudState:
                 "last_seen_ms": None,
                 "telemetry_count": 0,
                 "latest_telemetry": None,
+                "progress": None,
                 "faults": [],
                 "acks": [],
             }
@@ -300,6 +481,20 @@ class MockCloudState:
             dev["latest_telemetry"] = doc
             resp = {"ack_seq": seq, "server_time": ts}
             self.record_dedup(device_id, "telemetry", seq, resp)
+            return resp
+
+    def ingest_progress(self, doc: dict[str, Any]) -> dict[str, Any]:
+        device_id = doc["device_id"]
+        seq = doc["seq"]
+        with self.lock:
+            cached = self.check_dedup(device_id, "progress", seq)
+            if cached is not None:
+                return cached
+            dev = self._device(device_id)
+            dev["last_seen_ms"] = now_ms()
+            dev["progress"] = doc["payload"]
+            resp = {"ack_seq": seq}
+            self.record_dedup(device_id, "progress", seq, resp)
             return resp
 
     def ingest_event(self, doc: dict[str, Any]) -> dict[str, Any]:
@@ -382,8 +577,9 @@ class MockCloudState:
                     return []
                 self.cond.wait(timeout=remaining)
 
+
 class MockCloudHandler(BaseHTTPRequestHandler):
-    server_version = "TokosMockCloud/0.1"
+    server_version = "TokosMockCloud/0.2"
 
     @property
     def state(self) -> MockCloudState:
@@ -398,14 +594,16 @@ class MockCloudHandler(BaseHTTPRequestHandler):
             sys.stdout.write(f"[http] {self.address_string()} - {fmt % args}\n")
             sys.stdout.flush()
 
-    def _send_json(self, code: int, body: dict[str, Any]) -> None:
-        raw = json.dumps(body).encode("utf-8")
+    def _send_bytes(self, code: int, content_type: str, raw: bytes) -> None:
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("X-Server-Time", str(now_ms()))
         self.end_headers()
         self.wfile.write(raw)
+
+    def _send_json(self, code: int, body: dict[str, Any]) -> None:
+        self._send_bytes(code, "application/json", json.dumps(body).encode("utf-8"))
 
     def _read_json_body(self) -> tuple[dict[str, Any] | None, int | None, str | None]:
         length_hdr = self.headers.get("Content-Length")
@@ -443,6 +641,10 @@ class MockCloudHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
 
+        if path == "/":
+            self._send_bytes(200, "text/html; charset=utf-8", OPERATOR_HTML.encode("utf-8"))
+            return
+
         if path == "/healthz":
             self._send_json(200, {"ok": True, "server_time": now_ms()})
             return
@@ -450,6 +652,22 @@ class MockCloudHandler(BaseHTTPRequestHandler):
         if path == "/_operator/state":
             with self.state.lock:
                 self._send_json(200, {"devices": self.state.devices, "commands": self.state.commands})
+            return
+
+        if path == "/_operator/files":
+            with self.state.lock:
+                files = [{k: v for k, v in f.items() if k != "content"} for f in self.state.gcode_files.values()]
+            self._send_json(200, {"files": files})
+            return
+
+        if path.startswith("/files/"):
+            fid = path[len("/files/"):].removesuffix(".gcode")
+            with self.state.lock:
+                entry = self.state.gcode_files.get(fid)
+            if not entry:
+                self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown gcode file {fid}"})
+                return
+            self._send_bytes(200, "text/plain; charset=utf-8", entry["content"].encode("utf-8"))
             return
 
         if path == "/device/v1/commands":
@@ -474,6 +692,56 @@ class MockCloudHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path == "/_operator/upload":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(400, {"code": "MALFORMED_REQUEST", "message": "Invalid Content-Length"})
+                return
+            if length <= 0 or length > MAX_GCODE_UPLOAD_BYTES:
+                self._send_json(413, {"code": "FILE_TOO_LARGE", "message": "G-code file must be 1B..512KB"})
+                return
+            raw_text = self.rfile.read(length).decode("utf-8", errors="replace")
+            fname = qs.get("name", ["uploaded.gcode"])[0]
+            try:
+                meta = self.state.store_gcode(fname, raw_text)
+            except ValueError as exc:
+                self._send_json(400, {"code": "MALFORMED_REQUEST", "message": str(exc)})
+                return
+            self._send_json(201, {"file": meta})
+            return
+
+        if path == "/_operator/start_print":
+            doc, err_code, err_msg = self._read_json_body()
+            if err_code or doc is None:
+                self._send_json(err_code or 400, {"code": "MALFORMED_REQUEST", "message": err_msg or "Bad request"})
+                return
+            device_id = str(doc.get("device_id", "tokos-printer-01"))
+            file_id = str(doc.get("file_id", "demo-square"))
+            with self.state.lock:
+                entry = self.state.gcode_files.get(file_id)
+            if not entry:
+                self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown file_id {file_id}"})
+                return
+            host_hdr = self.headers.get("Host", f"127.0.0.1:{self.server.server_address[1]}")
+            file_url = f"http://{host_hdr}/files/{file_id}.gcode"
+            job_id = str(uuid.uuid4())
+            env = self.state.enqueue_command(
+                device_id=device_id,
+                command="PRINT_START",
+                job_id=job_id,
+                params={
+                    "file_url": file_url,
+                    "size_bytes": entry["size_bytes"],
+                    "sha256": entry["sha256"],
+                    "chunk_bytes": 512,
+                    "lines_total": entry["lines_total"],
+                },
+            )
+            self._send_json(201, {"queued": env, "file_url": file_url, "lines_total": entry["lines_total"]})
+            return
 
         if path == "/_operator/commands":
             doc, err_code, err_msg = self._read_json_body()
@@ -531,8 +799,20 @@ class MockCloudHandler(BaseHTTPRequestHandler):
                     f"[telemetry] {device_id} seq={doc['seq']} flags=0x{p['flags']:04x} "
                     f"hotend={p['hotend']['temp_c']}C({p['hotend']['level']}) "
                     f"bed={p['bed']['temp_c']}C({p['bed']['level']}) "
-                    f"fan={p['fan']['rpm']}rpm({p['fan']['level']}) cam={p.get('cam_state', 'n/a')}"
+                    f"fan={p['fan']['rpm']}rpm({p['fan']['level']})"
                 )
+            self._send_json(200, resp)
+            return
+
+        if path == "/device/v1/progress":
+            verr = validate_envelope(doc, "progress")
+            if verr:
+                self._send_json(400, {"code": "MALFORMED_REQUEST", "message": verr})
+                return
+            resp = self.state.ingest_progress(doc)
+            if not self.quiet:
+                p = doc["payload"]
+                print(f"[progress] {device_id} seq={doc['seq']} lines={p.get('lines_acked')}/{p.get('lines_total')}")
             self._send_json(200, resp)
             return
 
@@ -563,7 +843,7 @@ class MockCloudHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown route {path}"})
 
 
-def operator_cli(state: MockCloudState, default_device: str, shutdown_fn) -> None:
+def operator_cli(state: MockCloudState, default_device: str, port: int, shutdown_fn) -> None:
     print("Operator commands (type 'help' for list):")
     while True:
         try:
@@ -580,13 +860,13 @@ def operator_cli(state: MockCloudState, default_device: str, shutdown_fn) -> Non
             return
         if cmd == "help":
             print(
+                "  demo                      queue PRINT_START for warmup_and_square.gcode\n"
                 "  fullcheck                 queue FULLCHECK\n"
                 "  shape                     queue SHAPE_CHECK\n"
                 "  pause                     queue PAUSE\n"
                 "  resume                    queue RESUME\n"
                 "  stop                      queue STOP\n"
                 "  ack_terminal              queue ACK_TERMINAL\n"
-                "  start <url> <lines>       queue PRINT_START (dummy sha256/size for local test)\n"
                 "  status                    show connected devices & latest telemetry\n"
                 "  quit                      stop server"
             )
@@ -594,6 +874,24 @@ def operator_cli(state: MockCloudState, default_device: str, shutdown_fn) -> Non
         if cmd == "status":
             with state.lock:
                 print(json.dumps(state.devices, indent=2))
+            continue
+        if cmd == "demo":
+            with state.lock:
+                entry = state.gcode_files.get("demo-square")
+            if entry:
+                env = state.enqueue_command(
+                    default_device,
+                    "PRINT_START",
+                    job_id=str(uuid.uuid4()),
+                    params={
+                        "file_url": f"http://127.0.0.1:{port}/files/demo-square.gcode",
+                        "size_bytes": entry["size_bytes"],
+                        "sha256": entry["sha256"],
+                        "chunk_bytes": 512,
+                        "lines_total": entry["lines_total"],
+                    },
+                )
+                print(f"Queued demo PRINT_START seq={env['seq']} ({entry['lines_total']} lines)")
             continue
 
         mapping = {
@@ -607,20 +905,6 @@ def operator_cli(state: MockCloudState, default_device: str, shutdown_fn) -> Non
         if cmd in mapping:
             env = state.enqueue_command(default_device, mapping[cmd])
             print(f"Queued seq={env['seq']} {mapping[cmd]} id={env['payload']['command_id']}")
-        elif cmd == "start" and len(parts) >= 3:
-            env = state.enqueue_command(
-                default_device,
-                "PRINT_START",
-                job_id=str(uuid.uuid4()),
-                params={
-                    "file_url": parts[1],
-                    "size_bytes": 1024,
-                    "sha256": "0" * 64,
-                    "chunk_bytes": 512,
-                    "lines_total": int(parts[2]),
-                },
-            )
-            print(f"Queued seq={env['seq']} PRINT_START id={env['payload']['command_id']}")
         else:
             print("Unknown command. Type 'help'.")
 
@@ -640,11 +924,11 @@ def main() -> None:
     httpd.state = state  # type: ignore[attr-defined]
     httpd.quiet = False  # type: ignore[attr-defined]
 
-    print(f"Tokos mock HTTP server listening on http://{args.host}:{args.port}")
+    print(f"Tokos mock HTTP server + Phone Console listening on http://{args.host}:{args.port}")
     print(f"Device auth: X-Device-Id: {args.device_id} | Authorization: Bearer {args.device_key}")
 
     if not args.no_cli and sys.stdin.isatty():
-        t = threading.Thread(target=operator_cli, args=(state, args.device_id, httpd.shutdown), daemon=True)
+        t = threading.Thread(target=operator_cli, args=(state, args.device_id, args.port, httpd.shutdown), daemon=True)
         t.start()
 
     try:

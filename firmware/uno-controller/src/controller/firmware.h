@@ -19,6 +19,7 @@ struct FirmwareIo {
   void (*write_console)(void* ctx, const char* text);  // text already ends with a newline
   void (*write_esp)(void* ctx, const char* text);
   void (*set_outputs)(void* ctx, float hotend_duty, float bed_duty, float fan_pwm);
+  void (*on_position)(void* ctx, float x_mm, float y_mm, float z_mm);
 };
 
 class Firmware {
@@ -28,6 +29,9 @@ class Firmware {
   void on_console_byte(char c) { on_byte(kConsole, c); }
   void on_esp_byte(char c) { on_byte(kEsp, c); }
   void poll();  // call on every pass of loop()
+
+  // Direct sensor injection helper for production ADC thermistors (no serial S-frame needed)
+  void feed_sensors(float hotend_c, float bed_c, float fan_rpm, float ambient_c = 25.0f);
 
   const ThermalController& thermal() const { return thermal_; }
   const VirtualMotion& motion() const { return motion_; }
@@ -64,6 +68,7 @@ class Firmware {
   void announce_halt();
   void do_halt(HaltReason r);
   void apply_outputs();
+  void notify_position_if_changed();
   void reply(ChannelId id, const char* text);
   void resend(ChannelId id, const char* why);
   void temp_line(char* buf, size_t cap);
@@ -77,6 +82,7 @@ class Firmware {
   bool halt_announced_;
   uint32_t last_poll_ms_;
   uint32_t last_busy_ms_;
+  float last_pos_[3];
   bool started_;
 };
 

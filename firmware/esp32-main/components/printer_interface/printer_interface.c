@@ -1,5 +1,6 @@
 #include "printer_interface.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -18,19 +19,37 @@
 
 static const char *TAG = "PRINTER_IF";
 static SemaphoreHandle_t s_uart_mutex = NULL;
+static SemaphoreHandle_t s_ok_sem = NULL;
+static volatile bool s_last_cmd_halted = false;
+static volatile int s_resend_line = -1;
 static int64_t s_last_uno_reply_ms = 0;
+
+static uint8_t xor_checksum(const char *s, size_t n) {
+    uint8_t v = 0;
+    for (size_t i = 0; i < n; i++) {
+        v ^= (uint8_t)s[i];
+    }
+    return v;
+}
 
 static void parse_uno_line(const char *line) {
     s_last_uno_reply_ms = esp_timer_get_time() / 1000LL;
 
-    if (strncmp(line, "Error:", 6) == 0) {
-        ESP_LOGE(TAG, "UNO fault report: %s", line);
-        tokos_state_set_flags(TOKOS_FLAG_UNO_LINK_OK | TOKOS_FLAG_FAULT);
+    if (strncmp(line, "Resend:", 7) == 0) {
+        s_resend_line = atoi(line + 7);
         return;
     }
 
-    // Format from firmware.cpp M105:
-    // ok T:205.4 /205.0 B:60.1 /60.0 @:64 B@:0 F:3180 /3000 S:R
+    if (strncmp(line, "Error:", 6) == 0) {
+        ESP_LOGE(TAG, "UNO fault report: %s", line);
+        tokos_state_set_flags(TOKOS_FLAG_UNO_LINK_OK | TOKOS_FLAG_FAULT);
+        if (strstr(line, "halted") != NULL && s_ok_sem) {
+            s_last_cmd_halted = true;
+            xSemaphoreGive(s_ok_sem);
+        }
+        return;
+    }
+
     const char *t_ptr = strstr(line, "T:");
     if (t_ptr != NULL) {
         float hot = 0.0f, hot_t = 0.0f, bed = 0.0f, bed_t = 0.0f;
@@ -48,6 +67,12 @@ static void parse_uno_line(const char *line) {
                 (state_char == 'H')
             );
         }
+        // M105 replies start with "ok T:..." -> do NOT release command flow-control semaphore
+        return;
+    }
+
+    if (strcmp(line, "ok") == 0 && s_ok_sem) {
+        xSemaphoreGive(s_ok_sem);
     }
 }
 
@@ -60,6 +85,38 @@ bool printer_interface_send_line(const char *cmd, int timeout_ms) {
     uart_write_bytes(UNO_UART_NUM, "\n", 1);
     xSemaphoreGive(s_uart_mutex);
     return true;
+}
+
+bool printer_interface_send_checked_line(int line_no, const char *gcode, int timeout_ms) {
+    if (!s_uart_mutex || !s_ok_sem || !gcode) return false;
+
+    char body[64];
+    int blen = snprintf(body, sizeof(body), "N%d %s", line_no, gcode);
+    if (blen <= 0 || blen >= (int)sizeof(body)) return false;
+    uint8_t cs = xor_checksum(body, (size_t)blen);
+
+    char framed[76];
+    int flen = snprintf(framed, sizeof(framed), "%s*%u\n", body, (unsigned int)cs);
+    if (flen <= 0 || flen >= (int)sizeof(framed)) return false;
+
+    for (int attempt = 0; attempt < 3; attempt++) {
+        xSemaphoreTake(s_ok_sem, 0);
+        s_last_cmd_halted = false;
+        s_resend_line = -1;
+
+        if (xSemaphoreTake(s_uart_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+            return false;
+        }
+        uart_write_bytes(UNO_UART_NUM, framed, (size_t)flen);
+        xSemaphoreGive(s_uart_mutex);
+
+        if (xSemaphoreTake(s_ok_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
+            if (s_last_cmd_halted) return false;
+            if (s_resend_line >= 0) continue;
+            return true;
+        }
+    }
+    return false;
 }
 
 static void uno_poll_task(void *arg) {
@@ -101,6 +158,7 @@ static void uno_poll_task(void *arg) {
 
 void printer_interface_start(void) {
     s_uart_mutex = xSemaphoreCreateMutex();
+    s_ok_sem = xSemaphoreCreateBinary();
     uart_config_t cfg = {
         .baud_rate = UNO_BAUD_RATE,
         .data_bits = UART_DATA_8_BITS,

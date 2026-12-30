@@ -91,7 +91,7 @@ struct Rig {
     r->bd = b;
     r->fp = f;
   }
-  Rig() : io{this, &Rig::s_millis, &Rig::s_console, &Rig::s_esp, &Rig::s_out}, fw(io) { fw.poll(); }
+  Rig() : io{this, &Rig::s_millis, &Rig::s_console, &Rig::s_esp, &Rig::s_out, nullptr}, fw(io) { fw.poll(); }
 
   void send_console(const std::string& line) {
     for (char c : line) fw.on_console_byte(c);
@@ -427,6 +427,38 @@ static void test_console_commands_work_without_the_esp32() {
   CHECK(r.esp.empty());
 }
 
+static void test_position_callback_reports_motion() {
+  struct PosLog {
+    int count = 0;
+    float x = 0, y = 0, z = 0;
+  } log;
+  FirmwareIo io = {
+      &log,
+      [](void*) -> uint32_t {
+        static uint32_t t = 0;
+        t += 100;
+        return t;
+      },
+      [](void*, const char*) {},
+      [](void*, const char*) {},
+      [](void*, float, float, float) {},
+      [](void* c, float x, float y, float z) {
+        auto* l = static_cast<PosLog*>(c);
+        l->count++;
+        l->x = x;
+        l->y = y;
+        l->z = z;
+      },
+  };
+  Firmware fw(io);
+  fw.poll();
+  const char* move = "G1 X40 Y20 Z2 F3000\n";
+  for (const char* p = move; *p; p++) fw.on_esp_byte(*p);
+  for (int i = 0; i < 15; i++) fw.poll();
+  CHECK(log.count > 0);
+  CHECK(fabs(log.x - 40.0f) < 0.1f && fabs(log.y - 20.0f) < 0.1f && fabs(log.z - 2.0f) < 0.1f);
+}
+
 static void test_outputs_frame_for_every_sensor_frame() {
   Rig r;
   r.run(1);
@@ -455,6 +487,7 @@ int main() {
   RUN(test_planner_backpressure_and_overflow);
   RUN(test_home_and_quickstop);
   RUN(test_console_commands_work_without_the_esp32);
+  RUN(test_position_callback_reports_motion);
   RUN(test_outputs_frame_for_every_sensor_frame);
   printf("\n%d checks passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
