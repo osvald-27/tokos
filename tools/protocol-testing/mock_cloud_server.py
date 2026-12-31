@@ -471,6 +471,9 @@ class MockCloudState:
         device_id = doc["device_id"]
         seq = doc["seq"]
         with self.lock:
+            last = self.devices.get(device_id, {}).get("latest_telemetry") or {}
+            if seq == 1 and last.get("msg_id") != doc["msg_id"]:
+                self.seen.pop(device_id, None)  # the ESP32 restarted
             cached = self.check_dedup(device_id, "telemetry", seq)
             if cached is not None:
                 return cached
@@ -540,28 +543,6 @@ class MockCloudState:
                 return "Printer is still running startup H_CHECK"
             return None
 
-    def push_command_to_device(self, device_id: str, env: dict[str, Any]) -> None:
-        with self.lock:
-            dev = self.devices.get(device_id)
-            dev_ip = dev.get("device_ip") if dev else None
-        if not dev_ip:
-            return
-        def _send():
-            import urllib.request
-            url = f"http://{dev_ip}:8081/command"
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(env).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=2.0) as r:
-                    print(f"[cloud->esp32] Pushed {env['payload']['command']} seq={env['seq']} to {url} ({r.status})")
-            except Exception as exc:
-                print(f"[cloud->esp32] Push to {url} failed: {exc}")
-        threading.Thread(target=_send, daemon=True).start()
-
     def enqueue_command(
         self,
         device_id: str,
@@ -597,7 +578,6 @@ class MockCloudState:
             env["mac"] = canonical_mac(self.device_key, env)
             self.commands.setdefault(device_id, []).append(env)
             self.cond.notify_all()
-        self.push_command_to_device(device_id, env)
         return env
 
     def poll_commands(self, device_id: str, after_seq: int, wait_s: float) -> list[dict[str, Any]]:
@@ -606,7 +586,8 @@ class MockCloudState:
         with self.cond:
             self._device(device_id)["last_seen_ms"] = now_ms()
             while True:
-                pending = [c for c in self.commands.get(device_id, []) if c["seq"] > after_seq]
+                pending = [c for c in self.commands.get(device_id, [])
+                           if c["seq"] > after_seq and now_ms() - c["ts"] <= c["ttl_ms"]]  # never replay old ones
                 if pending:
                     return pending[:2]
                 remaining = deadline - time.monotonic()
@@ -985,6 +966,8 @@ def main() -> None:
     args = parser.parse_args()
 
     state = MockCloudState(device_key=args.device_key, verify_mac=args.verify_mac)
+    # numbering starts from the clock, so a restarted server never reuses an old number
+    state.next_cmd_seq[args.device_id] = int(time.time())
     httpd = ThreadingHTTPServer((args.host, args.port), MockCloudHandler)
     httpd.state = state  # type: ignore[attr-defined]
     httpd.quiet = False  # type: ignore[attr-defined]

@@ -205,7 +205,7 @@ static void uno_supervisor_task(void *arg) {
     // Only poll M105 while actively printing/initializing; stay completely quiet when IDLE or FAULT
     while (true) {
         uint16_t flags = tokos_state_get_flags();
-        if (!s_line_in_flight && (flags & (TOKOS_FLAG_JOB_ACCEPTED | TOKOS_FLAG_JOB_STARTED))) {
+        if (!s_line_in_flight && !(flags & (TOKOS_FLAG_FAULT | TOKOS_FLAG_HCHECK_RUNNING))) {  // idle too, so the sliders show
             printer_interface_send_line("M105", 100);
             vTaskDelay(pdMS_TO_TICKS(1500));
         } else if (flags & TOKOS_FLAG_FAULT) {

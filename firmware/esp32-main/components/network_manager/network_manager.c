@@ -77,6 +77,7 @@ void network_manager_start(const tokos_net_config_t *cfg) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 
     xTaskCreate(network_supervisor_task, "net_supervisor", 3072, NULL, 4, NULL);
 }

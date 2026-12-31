@@ -150,7 +150,7 @@ static void telemetry_task(void *arg) {
                          cfg->server_url, tokos_status_str(tokos_compute_status(snap.flags)));
             }
             bool busy = (snap.flags & (TOKOS_FLAG_JOB_ACCEPTED | TOKOS_FLAG_JOB_STARTED)) != 0;
-            uint32_t wait_ms = busy ? 2000 : 5000;
+            uint32_t wait_ms = busy ? 1500 : 2000;
             if (s_push_sem) {
                 xSemaphoreTake(s_push_sem, pdMS_TO_TICKS(wait_ms));
             } else {

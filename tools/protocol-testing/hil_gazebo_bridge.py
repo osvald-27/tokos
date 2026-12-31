@@ -212,11 +212,14 @@ class GazeboJointSink:
 
     def _worker(self) -> None:
         topics = ("/tokos/x/cmd_pos", "/tokos/y/cmd_pos", "/tokos/z/cmd_pos")
+        sent_at, warned = 0.0, False
         while True:
             time.sleep(0.05)
             with self._lock:
-                if not self._dirty:
+                # also resend every second, in case Gazebo started after the last move
+                if not self._dirty and time.monotonic() - sent_at < 1.0:
                     continue
+                sent_at = time.monotonic()
                 joints = self.last_joints_m
                 self._dirty = False
             for topic, val in zip(topics, joints):
@@ -226,7 +229,10 @@ class GazeboJointSink:
                     cmd = ["docker", "exec", self.container, "bash", "-c",
                            'source /opt/ros/jazzy/setup.bash && exec "$@"', "gz"] + cmd
                 try:
-                    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3.0, check=False)
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=3.0, check=False)
+                    if res.returncode and not warned:
+                        warned = True
+                        print(f"[gazebo] publish failed: {res.stderr.strip()}")
                 except (OSError, subprocess.TimeoutExpired):
                     pass  # a slow Gazebo must not stop the updates for good
 
@@ -401,6 +407,8 @@ def main() -> None:
 
     sink = GazeboJointSink(enabled=args.gazebo)
     session = HilGazeboSession(joint_sink=sink, on_log=print)
+    if args.gazebo and not sink.enabled:
+        print("WARNING: Gazebo not found, the 3D printer will NOT move. Start run-gazebo.sh first.")
 
     httpd = ThreadingHTTPServer(("0.0.0.0", args.http_port), _OverrideHttpHandler)
     httpd.session = session  # type: ignore[attr-defined]
