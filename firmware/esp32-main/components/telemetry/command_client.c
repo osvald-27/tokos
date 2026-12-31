@@ -52,12 +52,20 @@ static void hmac_sha256_hex(const char *secret, const char *data, char out_hex[6
 }
 
 // Lightweight bounded JSON field extractors (zero external dependencies)
+static const char *json_find_key(const char *json, const char *pat) {
+    const char *p = json;
+    while ((p = strstr(p, pat)) != NULL) {
+        p += strlen(pat);
+        while (*p && isspace((unsigned char)*p)) p++;
+        if (*p == ':') return p;
+    }
+    return NULL;
+}
+
 static bool json_extract_string(const char *json, const char *key, char *out, size_t out_cap) {
     char pat[48];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
-    const char *p = strstr(json, pat);
-    if (!p) return false;
-    p = strchr(p + strlen(pat), ':');
+    const char *p = json_find_key(json, pat);
     if (!p) return false;
     p++;
     while (*p && isspace((unsigned char)*p)) p++;
@@ -75,9 +83,7 @@ static bool json_extract_string(const char *json, const char *key, char *out, si
 static bool json_extract_int64(const char *json, const char *key, int64_t *out) {
     char pat[48];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
-    const char *p = strstr(json, pat);
-    if (!p) return false;
-    p = strchr(p + strlen(pat), ':');
+    const char *p = json_find_key(json, pat);
     if (!p) return false;
     p++;
     while (*p && isspace((unsigned char)*p)) p++;
@@ -183,6 +189,7 @@ static void handle_command_json(const tokos_net_config_t *cfg, const char *env_j
     if (!json_extract_int64(env_json, "seq", &seq64)) return;
     if (!json_extract_string(env_json, "command_id", command_id, sizeof(command_id))) return;
     if (!json_extract_string(env_json, "command", cmd, sizeof(cmd))) return;
+    ESP_LOGI(TAG, "Got %s from the server", cmd);
 
     uint32_t seq = (uint32_t)seq64;
     if (seq != s_last_cmd_seq) {  // a restarted server counts from 1 again

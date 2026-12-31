@@ -77,6 +77,21 @@ SLIDER_HTML = """<!doctype html>
   </div>
 
   <div class="card">
+    <div class="row-hdr"><span>Test the UNO directly (no ESP32)</span></div>
+    <div class="row"><div class="row-hdr"><span>X (mm)</span><strong id="Xv">0</strong></div>
+      <input type="range" min="0" max="220" value="0" oninput="document.getElementById('Xv').textContent=this.value" onchange="setOv('gcode', ['G1 X'+this.value+' F3000'])"></div>
+    <div class="row"><div class="row-hdr"><span>Y (mm)</span><strong id="Yv">0</strong></div>
+      <input type="range" min="0" max="220" value="0" oninput="document.getElementById('Yv').textContent=this.value" onchange="setOv('gcode', ['G1 Y'+this.value+' F3000'])"></div>
+    <div class="row"><div class="row-hdr"><span>Z (mm)</span><strong id="Zv">0</strong></div>
+      <input type="range" min="0" max="200" value="0" oninput="document.getElementById('Zv').textContent=this.value" onchange="setOv('gcode', ['G1 Z'+this.value+' F600'])"></div>
+    <div class="btns">
+      <button class="ok" onclick="setOv('gcode', ['G28','G1 Z5 F600','G1 X50 Y50 F3000','G1 X170 Y50','G1 X170 Y170','G1 X50 Y170','G1 X50 Y50','G28'])">Print test square</button>
+      <button onclick="setOv('gcode', ['G28'])">Home</button>
+      <button class="bad" onclick="setOv('stop', true)">Stop</button>
+    </div>
+  </div>
+
+  <div class="card">
     <div class="row-hdr"><span>Live Gazebo Toolhead Position (220 x 220 mm Bed)</span><strong id="xyzLbl">X:0 Y:0 Z:0</strong></div>
     <canvas id="bedCanvas" width="440" height="220"></canvas>
     <div class="muted" id="dutyLbl" style="margin-top:6px;">PID Duties -> Hotend: 0% | Bed: 0% | Fan: 0%</div>
@@ -252,6 +267,8 @@ class HilGazeboSession:
 
         self.seq = 0
         self.reset_requested = False
+        self.gcode: list[str] = []   # lines typed on the web page, sent over USB
+        self.waiting_ok = False
         self.uno_state = "R"
         self.last_hot_duty = 0.0
         self.last_bed_duty = 0.0
@@ -284,6 +301,10 @@ class HilGazeboSession:
 
     def handle_uno_line(self, raw: str) -> None:
         line = raw.strip()
+        if line == "ok" or line.startswith("Error:"):
+            self.waiting_ok = False
+        if line.startswith("Error:"):
+            self.gcode.clear()
         if not line or line == "echo:busy: processing":
             return
         with self.lock:
@@ -330,7 +351,14 @@ class HilGazeboSession:
                 ov.thermistor_short = bool(doc["thermistor_short"])
             if "heater_stuck_on" in doc:
                 self.hot.heater_stuck_on = bool(doc["heater_stuck_on"])
+            if doc.get("gcode"):
+                self.gcode.extend(str(g).strip() for g in doc["gcode"])
+            if doc.get("stop"):
+                self.gcode[:] = ["M410"]
+                self.waiting_ok = False
             if doc.get("reset"):
+                self.gcode.clear()
+                self.waiting_ok = False
                 self.reset_requested = True
             if doc.get("clear") or doc.get("reset"):
                 self.overrides = OverrideState()
@@ -434,6 +462,12 @@ def main() -> None:
             if session.reset_requested:
                 session.reset_requested = False
                 ser.write(b"M999\n")
+
+            if session.gcode and not session.waiting_ok:
+                g = session.gcode.pop(0)
+                print(f"[web->uno] {g}")
+                session.waiting_ok = True
+                ser.write((g + "\n").encode("ascii", errors="ignore"))
 
             now = time.monotonic()
             if now >= next_tick:
