@@ -296,7 +296,7 @@ OPERATOR_HTML = """<!doctype html>
 </head>
 <body>
 <div class="wrap">
-  <h1>Tokos Printer <span class="badge" id="st">OFFLINE</span></h1>
+  <h1>Tokos Printer <span class="badge" id="st">IDLE</span></h1>
   <div class="card">
     <div class="grid">
       <div class="metric"><div class="lbl">Hotend</div><div class="val" id="hot">--</div></div>
@@ -393,9 +393,9 @@ async function pollState() {
     if (!dev || !dev.latest_telemetry) return;
     const p = dev.latest_telemetry.payload;
     document.getElementById('st').textContent = statusFromFlags(p.flags);
-    document.getElementById('hot').textContent = `${p.hotend.temp_c.toFixed(1)} / ${p.hotend.target_c.toFixed(0)}°C`;
-    document.getElementById('bed').textContent = `${p.bed.temp_c.toFixed(1)} / ${p.bed.target_c.toFixed(0)}°C`;
-    document.getElementById('fan').textContent = `${Math.round(p.fan.rpm)} rpm`;
+    document.getElementById('hot').textContent = `${p.hotend.temp_c === null ? '--' : p.hotend.temp_c.toFixed(1)} / ${p.hotend.target_c.toFixed(0)}°C`;
+    document.getElementById('bed').textContent = `${p.bed.temp_c === null ? '--' : p.bed.temp_c.toFixed(1)} / ${p.bed.target_c.toFixed(0)}°C`;
+    document.getElementById('fan').textContent = `${p.fan.rpm === null ? '--' : Math.round(p.fan.rpm) + ' rpm'}`;
     const prog = dev.progress;
     if (prog && prog.lines_total > 0) {
       const pct = Math.min(100, Math.round((prog.lines_acked * 100) / prog.lines_total));
@@ -467,7 +467,7 @@ class MockCloudState:
     def record_dedup(self, device_id: str, direction: str, seq: int, resp: dict[str, Any]) -> None:
         self.seen.setdefault(device_id, {}).setdefault(direction, {})[seq] = resp
 
-    def ingest_telemetry(self, doc: dict[str, Any]) -> dict[str, Any]:
+    def ingest_telemetry(self, doc: dict[str, Any], client_ip: str | None = None) -> dict[str, Any]:
         device_id = doc["device_id"]
         seq = doc["seq"]
         with self.lock:
@@ -479,6 +479,8 @@ class MockCloudState:
             dev["last_seen_ms"] = ts
             dev["telemetry_count"] += 1
             dev["latest_telemetry"] = doc
+            if client_ip:
+                dev["device_ip"] = client_ip
             resp = {"ack_seq": seq, "server_time": ts}
             self.record_dedup(device_id, "telemetry", seq, resp)
             return resp
@@ -526,6 +528,40 @@ class MockCloudState:
             self.record_dedup(device_id, "acks", seq, resp)
             return resp
 
+    def check_printer_accepts_requests(self, device_id: str, allow_recovery: bool = False) -> str | None:
+        with self.lock:
+            dev = self.devices.get(device_id)
+            if not dev or not dev.get("latest_telemetry"):
+                return "Printer has not completed startup registration yet"
+            flags = int(dev["latest_telemetry"]["payload"].get("flags", 0))
+            if (flags & (64 | 2048)) and not allow_recovery:
+                return "Printer is UNHEALTHY / FAULT (UNO H_CHECK failed)"
+            if (flags & 2) and not allow_recovery:
+                return "Printer is still running startup H_CHECK"
+            return None
+
+    def push_command_to_device(self, device_id: str, env: dict[str, Any]) -> None:
+        with self.lock:
+            dev = self.devices.get(device_id)
+            dev_ip = dev.get("device_ip") if dev else None
+        if not dev_ip:
+            return
+        def _send():
+            import urllib.request
+            url = f"http://{dev_ip}:8081/command"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(env).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=2.0) as r:
+                    print(f"[cloud->esp32] Pushed {env['payload']['command']} seq={env['seq']} to {url} ({r.status})")
+            except Exception as exc:
+                print(f"[cloud->esp32] Push to {url} failed: {exc}")
+        threading.Thread(target=_send, daemon=True).start()
+
     def enqueue_command(
         self,
         device_id: str,
@@ -561,7 +597,8 @@ class MockCloudState:
             env["mac"] = canonical_mac(self.device_key, env)
             self.commands.setdefault(device_id, []).append(env)
             self.cond.notify_all()
-            return env
+        self.push_command_to_device(device_id, env)
+        return env
 
     def poll_commands(self, device_id: str, after_seq: int, wait_s: float) -> list[dict[str, Any]]:
         wait_s = max(0.0, min(float(MAX_WAIT_SECONDS), wait_s))
@@ -571,7 +608,7 @@ class MockCloudState:
             while True:
                 pending = [c for c in self.commands.get(device_id, []) if c["seq"] > after_seq]
                 if pending:
-                    return pending
+                    return pending[:2]
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return []
@@ -590,7 +627,7 @@ class MockCloudHandler(BaseHTTPRequestHandler):
         return self.server.quiet  # type: ignore[attr-defined]
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        if not self.quiet:
+        if False:
             sys.stdout.write(f"[http] {self.address_string()} - {fmt % args}\n")
             sys.stdout.flush()
 
@@ -684,6 +721,9 @@ class MockCloudHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"code": "MALFORMED_REQUEST", "message": "after and wait must be >= 0"})
                 return
             cmds = self.state.poll_commands(device_id, after_seq, wait_s)
+            if cmds:
+                names = [c['payload']['command'] for c in cmds]
+                print(f"[cloud->esp32] Delivered {names} to {device_id}")
             self._send_json(200, {"commands": cmds})
             return
 
@@ -720,12 +760,28 @@ class MockCloudHandler(BaseHTTPRequestHandler):
                 return
             device_id = str(doc.get("device_id", "tokos-printer-01"))
             file_id = str(doc.get("file_id", "demo-square"))
+            block_reason = self.state.check_printer_accepts_requests(device_id, allow_recovery=False)
+            if block_reason:
+                print(f"[server] Rejected PRINT_START: {block_reason}")
+                self._send_json(409, {"code": "STATE_CONFLICT", "message": block_reason})
+                return
             with self.state.lock:
                 entry = self.state.gcode_files.get(file_id)
             if not entry:
                 self._send_json(404, {"code": "NOT_FOUND", "message": f"Unknown file_id {file_id}"})
                 return
-            host_hdr = self.headers.get("Host", f"127.0.0.1:{self.server.server_address[1]}")
+            host_hdr = self.headers.get("Host", "")
+            if not host_hdr or host_hdr.startswith("127.0.0.1") or host_hdr.startswith("localhost"):
+                import socket
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    s.connect(("8.8.8.8", 80))
+                    lan_ip = s.getsockname()[0]
+                except Exception:
+                    lan_ip = "127.0.0.1"
+                finally:
+                    s.close()
+                host_hdr = f"{lan_ip}:{self.server.server_address[1]}"
             file_url = f"http://{host_hdr}/files/{file_id}.gcode"
             job_id = str(uuid.uuid4())
             env = self.state.enqueue_command(
@@ -740,6 +796,7 @@ class MockCloudHandler(BaseHTTPRequestHandler):
                     "lines_total": entry["lines_total"],
                 },
             )
+            print(f"[phone->cloud] Queued PRINT_START ({entry['lines_total']} lines) -> {file_url}")
             self._send_json(201, {"queued": env, "file_url": file_url, "lines_total": entry["lines_total"]})
             return
 
@@ -753,6 +810,13 @@ class MockCloudHandler(BaseHTTPRequestHandler):
             if not isinstance(device_id, str) or not isinstance(command, str):
                 self._send_json(400, {"code": "MALFORMED_REQUEST", "message": "device_id and command required"})
                 return
+            block_reason = self.state.check_printer_accepts_requests(
+                device_id, allow_recovery=(command in ("ACK_TERMINAL", "STOP", "FULLCHECK"))
+            )
+            if block_reason:
+                print(f"[server] Rejected {command}: {block_reason}")
+                self._send_json(409, {"code": "STATE_CONFLICT", "message": block_reason})
+                return
             try:
                 env = self.state.enqueue_command(
                     device_id=device_id,
@@ -764,6 +828,7 @@ class MockCloudHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._send_json(400, {"code": "MALFORMED_REQUEST", "message": str(exc)})
                 return
+            print(f"[phone->cloud] Queued {command} seq={env['seq']}")
             self._send_json(201, {"queued": env})
             return
 
@@ -792,14 +857,14 @@ class MockCloudHandler(BaseHTTPRequestHandler):
             if verr:
                 self._send_json(400, {"code": "MALFORMED_REQUEST", "message": verr})
                 return
-            resp = self.state.ingest_telemetry(doc)
-            if not self.quiet:
+            resp = self.state.ingest_telemetry(doc, client_ip=self.client_address[0])
+            if True:
                 p = doc["payload"]
                 print(
-                    f"[telemetry] {device_id} seq={doc['seq']} flags=0x{p['flags']:04x} "
-                    f"hotend={p['hotend']['temp_c']}C({p['hotend']['level']}) "
-                    f"bed={p['bed']['temp_c']}C({p['bed']['level']}) "
-                    f"fan={p['fan']['rpm']}rpm({p['fan']['level']})"
+                    f"[esp32->cloud] {device_id} seq={doc['seq']} flags=0x{p['flags']:04x} "
+                    f"hotend={'--' if p['hotend']['temp_c'] is None else str(p['hotend']['temp_c']) + 'C'}({p['hotend']['level']}) "
+                    f"bed={'--' if p['bed']['temp_c'] is None else str(p['bed']['temp_c']) + 'C'}({p['bed']['level']}) "
+                    f"fan={'--' if p['fan']['rpm'] is None else str(p['fan']['rpm']) + 'rpm'}({p['fan']['level']})"
                 )
             self._send_json(200, resp)
             return

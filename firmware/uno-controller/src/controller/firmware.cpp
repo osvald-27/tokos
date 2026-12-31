@@ -4,7 +4,20 @@
 
 #include "../communication/text.h"
 
+// The UNO has only 2 KB of RAM. TXT() keeps each message in flash and copies it
+// into one shared buffer just before it is used. Never hold two TXT() at once.
+#ifdef __AVR__
+#include <avr/pgmspace.h>
+static char s_txt[72];
+#define TXT(s) strcpy_P(s_txt, PSTR(s))
+#else
+#define TXT(s) (s)
+#endif
+
 namespace tokos {
+
+// One shared parse result, kept off the stack. The loop handles one line at a time.
+static ParsedLine s_parsed;
 
 static const float kHomingFeed = 30.0f;
 static const float kDefaultFeed = 50.0f;
@@ -35,22 +48,22 @@ Firmware::Firmware(const FirmwareIo& io)
 void Firmware::reply(ChannelId id, const char* text) {
   char buf[72];
   size_t n = append_str(buf, sizeof(buf), 0, text);
-  append_str(buf, sizeof(buf), n, "\n");
+  append_str(buf, sizeof(buf), n, TXT("\n"));
   if (id == kConsole) io_.write_console(io_.ctx, buf);
   else io_.write_esp(io_.ctx, buf);
 }
 
-void Firmware::resend(ChannelId id, const char* why) {
-  char buf[96];
-  size_t n = append_str(buf, sizeof(buf), 0, "Error:");
+__attribute__((noinline)) void Firmware::resend(ChannelId id, const char* why) {
+  char buf[76] = "Error:";
+  size_t n = 6;
   n = append_str(buf, sizeof(buf), n, why);
-  n = append_str(buf, sizeof(buf), n, ", Last Line: ");
+  n = append_str(buf, sizeof(buf), n, TXT(", Last Line: "));
   n = append_int(buf, sizeof(buf), n, ch_[id].last_line_no);
   reply(id, buf);
-  n = append_str(buf, sizeof(buf), 0, "Resend: ");
+  n = append_str(buf, sizeof(buf), 0, TXT("Resend: "));
   append_int(buf, sizeof(buf), n, ch_[id].last_line_no + 1);
   reply(id, buf);
-  reply(id, "ok");
+  reply(id, TXT("ok"));
 }
 
 void Firmware::on_byte(ChannelId id, char c) {
@@ -70,7 +83,7 @@ void Firmware::on_byte(ChannelId id, char c) {
 }
 
 void Firmware::on_line(ChannelId id, const char* line) {
-  // Ignore echoed UNO replies ("ok", "echo:", "Error:", "A ", fragments) on damaged/looped RX lines.
+  // Ignore echoed UNO replies (TXT("ok"), TXT("echo:"), TXT("Error:"), TXT("A "), fragments) on damaged/looped RX lines.
   // Valid inbound frames/commands always begin with S (sensor), G/M (G-code), or N (line-numbered G-code).
   if (id == kConsole) {
     SensorFrame f;
@@ -80,24 +93,32 @@ void Firmware::on_line(ChannelId id, const char* line) {
       return;
     }
     if (r != FrameResult::NotSensor) {
-      io_.write_console(io_.ctx, "# bad frame\n");
+      io_.write_console(io_.ctx, TXT("# bad frame\n"));
       return;
     }
   }
-  ParsedLine p;
+  ParsedLine& p = s_parsed;
   if (!parse_command_line(line, &p)) return;
-  if (is_code_ci(p.command, "M112")) {
+  if (is_code_ci(p.command, TXT("M112"))) {
     do_halt(HALT_ESTOP);
     return;
   }
-  bool immediate = (id == kConsole) && (is_code_ci(p.command, "M105") ||
-                                        is_code_ci(p.command, "M114") ||
-                                        is_code_ci(p.command, "M115") ||
-                                        is_code_ci(p.command, "M410"));
+  bool immediate = (id == kConsole) && (is_code_ci(p.command, TXT("M105")) ||
+                                        is_code_ci(p.command, TXT("M114")) ||
+                                        is_code_ci(p.command, TXT("M115")) ||
+                                        is_code_ci(p.command, TXT("M410")));
   Channel& ch = ch_[id];
+  // Stop must work while the printer is heating, so it never waits in the queue.
+  if (is_code_ci(p.command, TXT("M410"))) {
+    deferred_.kind = kNone;
+    ch.qcount = 0;
+    motion_.quickstop();
+    reply(id, TXT("ok"));
+    return;
+  }
   if (!immediate && (deferred_.kind != kNone || ch.qcount > 0)) {
     if (ch.qcount >= kQueueDepth || strlen(line) >= kQueueLine) {
-      reply(id, "Error:RX overflow, line dropped");
+      reply(id, TXT("Error:RX overflow, line dropped"));
       return;
     }
     strcpy(ch.queue[ch.qcount++], line);
@@ -114,7 +135,7 @@ void Firmware::handle_sensor(const SensorFrame& f) {
   char buf[72];
   size_t n = build_output_frame(buf, sizeof(buf), f.seq, thermal_.hotend_duty(), thermal_.bed_duty(),
                                 thermal_.fan_pwm(), thermal_.halted() ? 'H' : 'R');
-  append_str(buf, sizeof(buf), n, "\n");
+  append_str(buf, sizeof(buf), n, TXT("\n"));
   io_.write_console(io_.ctx, buf);
 }
 
@@ -152,7 +173,7 @@ void Firmware::do_halt(HaltReason r) {
   announce_halt();
 }
 
-void Firmware::announce_halt() {
+__attribute__((noinline)) void Firmware::announce_halt() {
   if (!thermal_.halted() || halt_announced_) return;
   halt_announced_ = true;
   deferred_.kind = kNone;
@@ -160,60 +181,58 @@ void Firmware::announce_halt() {
   for (int i = 0; i < 2; i++) {
     ch_[i].qcount = 0;
     char buf[64];
-    size_t n = append_str(buf, sizeof(buf), 0, "Error:");
+    size_t n = append_str(buf, sizeof(buf), 0, TXT("Error:"));
     append_str(buf, sizeof(buf), n, thermal_.halt_text());
     reply((ChannelId)i, buf);
-    reply((ChannelId)i, "Error:Printer halted. kill() called!");
+    reply((ChannelId)i, TXT("Error:Printer halted. kill() called!"));
   }
 }
 
 void Firmware::execute(ChannelId id, const char* line) {
-  char cmd[kCommandMax];
   {
-    ParsedLine p;
+    ParsedLine& p = s_parsed;
     if (!parse_command_line(line, &p)) return;
     Channel& ch = ch_[id];
-    bool is_m999 = is_code_ci(p.command, "M999");
+    bool is_m999 = is_code_ci(p.command, TXT("M999"));
     if (thermal_.halted() && !is_m999) {
-      reply(id, "Error:Printer halted. kill() called!");
+      reply(id, TXT("Error:Printer halted. kill() called!"));
       return;
     }
     if (p.has_line_no && !p.has_checksum) {
-      resend(id, "No Checksum with line number");
+      resend(id, TXT("No Checksum with line number"));
       return;
     }
     if (p.has_checksum && !p.checksum_ok) {
-      resend(id, "checksum mismatch");
+      resend(id, TXT("checksum mismatch"));
       return;
     }
-    if (p.has_line_no && !is_code_ci(p.command, "M110")) {
+    if (p.has_line_no && !is_code_ci(p.command, TXT("M110"))) {
       if (p.line_no != ch.last_line_no + 1) {
-        resend(id, "Line Number is not Last Line Number+1");
+        resend(id, TXT("Line Number is not Last Line Number+1"));
         return;
       }
       ch.last_line_no = p.line_no;
     }
-    strcpy(cmd, p.command);
   }
-  dispatch(id, cmd);
+  dispatch(id, s_parsed.command);
 }
 
-void Firmware::temp_line(char* buf, size_t cap) {
-  size_t n = append_str(buf, cap, 0, "T:");
+__attribute__((noinline)) void Firmware::temp_line(char* buf, size_t cap) {
+  size_t n = append_str(buf, cap, 0, TXT("T:"));
   n = append_fixed(buf, cap, n, thermal_.hotend_c(), 1);
-  n = append_str(buf, cap, n, " /");
+  n = append_str(buf, cap, n, TXT(" /"));
   n = append_fixed(buf, cap, n, thermal_.hotend_target(), 1);
-  n = append_str(buf, cap, n, " B:");
+  n = append_str(buf, cap, n, TXT(" B:"));
   n = append_fixed(buf, cap, n, thermal_.bed_c(), 1);
-  n = append_str(buf, cap, n, " /");
+  n = append_str(buf, cap, n, TXT(" /"));
   n = append_fixed(buf, cap, n, thermal_.bed_target(), 1);
-  n = append_str(buf, cap, n, " @:");
+  n = append_str(buf, cap, n, TXT(" @:"));
   n = append_int(buf, cap, n, (long)(thermal_.hotend_duty() * 127.0f));
-  n = append_str(buf, cap, n, " B@:");
+  n = append_str(buf, cap, n, TXT(" B@:"));
   append_int(buf, cap, n, (long)(thermal_.bed_duty() * 127.0f));
 }
 
-void Firmware::dispatch(ChannelId id, const char* cmd) {
+__attribute__((noinline)) void Firmware::dispatch(ChannelId id, const char* cmd) {
   // split into the code and letter parameters
   char code[8];
   size_t ci = 0;
@@ -253,7 +272,7 @@ void Firmware::dispatch(ChannelId id, const char* cmd) {
 #define HAS(L) (param_idx(L) >= 0 && ((has >> param_idx(L)) & 1U))
 #define VAL(L) (val[param_idx(L)])
 
-  if (!strcmp(code, "G0") || !strcmp(code, "G1")) {
+  if (!strcmp(code, TXT("G0")) || !strcmp(code, TXT("G1"))) {
     Move m;
     const float* base = motion_.planned();
     const char axes[4] = {'X', 'Y', 'Z', 'E'};
@@ -273,9 +292,9 @@ void Firmware::dispatch(ChannelId id, const char* cmd) {
       last_busy_ms_ = io_.millis(io_.ctx);
     } else {
       motion_.enqueue(m);
-      reply(id, "ok");
+      reply(id, TXT("ok"));
     }
-  } else if (!strcmp(code, "G28")) {
+  } else if (!strcmp(code, TXT("G28"))) {
     Move m;
     m.target[0] = m.target[1] = m.target[2] = 0.0f;
     m.target[3] = motion_.planned()[3];
@@ -284,116 +303,116 @@ void Firmware::dispatch(ChannelId id, const char* cmd) {
     deferred_.kind = kPlannerIdle;
     deferred_.owner = id;
     last_busy_ms_ = io_.millis(io_.ctx);
-  } else if (!strcmp(code, "G90")) {
+  } else if (!strcmp(code, TXT("G90"))) {
     relative_ = false;
-    reply(id, "ok");
-  } else if (!strcmp(code, "G91")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("G91"))) {
     relative_ = true;
-    reply(id, "ok");
-  } else if (!strcmp(code, "G92")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("G92"))) {
     float pos[4] = {motion_.position()[0], motion_.position()[1], motion_.position()[2], motion_.position()[3]};
     const char axes[4] = {'X', 'Y', 'Z', 'E'};
     for (int i = 0; i < 4; i++)
       if (HAS(axes[i])) pos[i] = VAL(axes[i]);
     motion_.set_position(pos);
-    reply(id, "ok");
-  } else if (!strcmp(code, "M104")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M104"))) {
     thermal_.set_hotend_target(HAS('S') ? VAL('S') : 0.0f);
-    reply(id, "ok");
-  } else if (!strcmp(code, "M140")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M140"))) {
     thermal_.set_bed_target(HAS('S') ? VAL('S') : 0.0f);
-    reply(id, "ok");
-  } else if (!strcmp(code, "M109")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M109"))) {
     thermal_.set_hotend_target(HAS('S') ? VAL('S') : 0.0f);
     deferred_.kind = kHeatHotend;
     deferred_.owner = id;
     last_busy_ms_ = io_.millis(io_.ctx);
-  } else if (!strcmp(code, "M190")) {
+  } else if (!strcmp(code, TXT("M190"))) {
     thermal_.set_bed_target(HAS('S') ? VAL('S') : 0.0f);
     deferred_.kind = kHeatBed;
     deferred_.owner = id;
     last_busy_ms_ = io_.millis(io_.ctx);
-  } else if (!strcmp(code, "M105")) {
+  } else if (!strcmp(code, TXT("M105"))) {
     static char buf[68];
-    size_t n = append_str(buf, sizeof(buf), 0, "ok T:");
+    size_t n = append_str(buf, sizeof(buf), 0, TXT("ok T:"));
     n = append_fixed(buf, sizeof(buf), n, thermal_.hotend_c(), 1);
-    n = append_str(buf, sizeof(buf), n, " /");
+    n = append_str(buf, sizeof(buf), n, TXT(" /"));
     n = append_fixed(buf, sizeof(buf), n, thermal_.hotend_target(), 1);
-    n = append_str(buf, sizeof(buf), n, " B:");
+    n = append_str(buf, sizeof(buf), n, TXT(" B:"));
     n = append_fixed(buf, sizeof(buf), n, thermal_.bed_c(), 1);
-    n = append_str(buf, sizeof(buf), n, " /");
+    n = append_str(buf, sizeof(buf), n, TXT(" /"));
     n = append_fixed(buf, sizeof(buf), n, thermal_.bed_target(), 1);
-    n = append_str(buf, sizeof(buf), n, " @:");
+    n = append_str(buf, sizeof(buf), n, TXT(" @:"));
     n = append_int(buf, sizeof(buf), n, (long)(thermal_.hotend_duty() * 127.0f));
-    n = append_str(buf, sizeof(buf), n, " B@:");
+    n = append_str(buf, sizeof(buf), n, TXT(" B@:"));
     n = append_int(buf, sizeof(buf), n, (long)(thermal_.bed_duty() * 127.0f));
-    n = append_str(buf, sizeof(buf), n, " F:");
+    n = append_str(buf, sizeof(buf), n, TXT(" F:"));
     n = append_int(buf, sizeof(buf), n, (long)(thermal_.fan_rpm() + 0.5f));
-    n = append_str(buf, sizeof(buf), n, " /");
+    n = append_str(buf, sizeof(buf), n, TXT(" /"));
     n = append_int(buf, sizeof(buf), n, (long)(thermal_.fan_target_rpm() + 0.5f));
-    append_str(buf, sizeof(buf), n, thermal_.halted() ? " S:H" : " S:R");
+    append_str(buf, sizeof(buf), n, thermal_.halted() ? TXT(" S:H") : TXT(" S:R"));
     reply(id, buf);
-  } else if (!strcmp(code, "M106")) {
+  } else if (!strcmp(code, TXT("M106"))) {
     thermal_.set_fan_command((HAS('S') ? VAL('S') : 255.0f) / 255.0f);
-    reply(id, "ok");
-  } else if (!strcmp(code, "M107")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M107"))) {
     thermal_.set_fan_command(0.0f);
-    reply(id, "ok");
-  } else if (!strcmp(code, "M114")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M114"))) {
     char buf[80];
     const float* ps = motion_.position();
-    size_t n = append_str(buf, sizeof(buf), 0, "X:");
+    size_t n = append_str(buf, sizeof(buf), 0, TXT("X:"));
     n = append_fixed(buf, sizeof(buf), n, ps[0], 2);
-    n = append_str(buf, sizeof(buf), n, " Y:");
+    n = append_str(buf, sizeof(buf), n, TXT(" Y:"));
     n = append_fixed(buf, sizeof(buf), n, ps[1], 2);
-    n = append_str(buf, sizeof(buf), n, " Z:");
+    n = append_str(buf, sizeof(buf), n, TXT(" Z:"));
     n = append_fixed(buf, sizeof(buf), n, ps[2], 2);
-    n = append_str(buf, sizeof(buf), n, " E:");
+    n = append_str(buf, sizeof(buf), n, TXT(" E:"));
     append_fixed(buf, sizeof(buf), n, ps[3], 2);
     reply(id, buf);
-    reply(id, "ok");
-  } else if (!strcmp(code, "M115")) {
-    reply(id, "FIRMWARE_NAME:TokosUno 0.1 PROTOCOL_VERSION:1.0 EXTRUDER_COUNT:1");
-    reply(id, "Cap:LINE_NUMBERS:1");
-    reply(id, "Cap:CHECKSUM:1");
-    reply(id, "Cap:TEMP_REPORT:1");
-    reply(id, "Cap:POS_REPORT:1");
-    reply(id, "Cap:FAN_RPM_REPORT:1");
-    reply(id, "Cap:CANCEL:1");
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M115"))) {
+    reply(id, TXT("FIRMWARE_NAME:TokosUno 0.1 PROTOCOL_VERSION:1.0 EXTRUDER_COUNT:1"));
+    reply(id, TXT("Cap:LINE_NUMBERS:1"));
+    reply(id, TXT("Cap:CHECKSUM:1"));
+    reply(id, TXT("Cap:TEMP_REPORT:1"));
+    reply(id, TXT("Cap:POS_REPORT:1"));
+    reply(id, TXT("Cap:FAN_RPM_REPORT:1"));
+    reply(id, TXT("Cap:CANCEL:1"));
     char buf[32];
-    size_t n = append_str(buf, sizeof(buf), 0, "Cap:PLANNER_DEPTH:");
+    size_t n = append_str(buf, sizeof(buf), 0, TXT("Cap:PLANNER_DEPTH:"));
     append_int(buf, sizeof(buf), n, VirtualMotion::kDepth);
     reply(id, buf);
-    reply(id, "ok");
-  } else if (!strcmp(code, "M110")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M110"))) {
     if (HAS('N')) ch_[id].last_line_no = (long)VAL('N');
-    reply(id, "ok");
-  } else if (!strcmp(code, "M400")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M400"))) {
     deferred_.kind = kPlannerIdle;
     deferred_.owner = id;
     last_busy_ms_ = io_.millis(io_.ctx);
-  } else if (!strcmp(code, "M410")) {
+  } else if (!strcmp(code, TXT("M410"))) {
     motion_.quickstop();
-    reply(id, "ok");
-  } else if (!strcmp(code, "M84")) {
-    reply(id, "ok");
-  } else if (!strcmp(code, "M999")) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M84"))) {
+    reply(id, TXT("ok"));
+  } else if (!strcmp(code, TXT("M999"))) {
     thermal_.clear_halt();
     halt_announced_ = false;
-    reply(id, "ok");
+    reply(id, TXT("ok"));
   } else {
     char buf[80];
-    size_t n = append_str(buf, sizeof(buf), 0, "echo:Unknown command: \"");
+    size_t n = append_str(buf, sizeof(buf), 0, TXT("echo:Unknown command: \""));
     n = append_str(buf, sizeof(buf), n, cmd);
-    append_str(buf, sizeof(buf), n, "\"");
+    append_str(buf, sizeof(buf), n, TXT("\""));
     reply(id, buf);
-    reply(id, "ok");
+    reply(id, TXT("ok"));
   }
 #undef HAS
 #undef VAL
 }
 
-void Firmware::check_deferred(uint32_t now) {
+__attribute__((noinline)) void Firmware::check_deferred(uint32_t now) {
   if (deferred_.kind == kNone) return;
   bool done = false;
   switch (deferred_.kind) {
@@ -411,7 +430,7 @@ void Firmware::check_deferred(uint32_t now) {
   if (done) {
     ChannelId owner = deferred_.owner;
     deferred_.kind = kNone;
-    reply(owner, "ok");
+    reply(owner, TXT("ok"));
     return;
   }
   if ((uint32_t)(now - last_busy_ms_) >= 1000UL) {
@@ -421,12 +440,12 @@ void Firmware::check_deferred(uint32_t now) {
       temp_line(buf, sizeof(buf));
       reply(deferred_.owner, buf);
     } else {
-      reply(deferred_.owner, "echo:busy: processing");
+      reply(deferred_.owner, TXT("echo:busy: processing"));
     }
   }
 }
 
-void Firmware::service_queues() {
+__attribute__((noinline)) void Firmware::service_queues() {
   for (uint8_t guard = 0; guard < 8 && deferred_.kind == kNone; guard++) {
     bool ran = false;
     for (uint8_t i = 0; i < 2 && deferred_.kind == kNone; i++) {

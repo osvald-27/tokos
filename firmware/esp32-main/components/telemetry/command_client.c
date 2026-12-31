@@ -6,6 +6,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_http_client.h"
+#include "esp_http_server.h"
+#include "telemetry.h"
 #include "esp_random.h"
 #include "esp_log.h"
 #include "psa/crypto.h"
@@ -86,7 +88,8 @@ static bool json_extract_int64(const char *json, const char *key, int64_t *out) 
 }
 
 static bool command_allowed_in_status(const char *cmd, tokos_printer_status_t st) {
-    if (strcmp(cmd, "PRINT_START") == 0)  return st == TOKOS_STATUS_IDLE;
+    if (strcmp(cmd, "PRINT_START") == 0)  return st == TOKOS_STATUS_IDLE || st == TOKOS_STATUS_COMPLETED ||
+                                                 st == TOKOS_STATUS_FAILED || st == TOKOS_STATUS_CANCELED;
     if (strcmp(cmd, "STOP") == 0)         return st == TOKOS_STATUS_INIT || st == TOKOS_STATUS_PRINTING ||
                                                  st == TOKOS_STATUS_PAUSED || st == TOKOS_STATUS_FAULT;
     if (strcmp(cmd, "PAUSE") == 0)        return st == TOKOS_STATUS_PRINTING;
@@ -183,7 +186,7 @@ static void handle_command_json(const tokos_net_config_t *cfg, const char *env_j
     if (!json_extract_string(env_json, "command", cmd, sizeof(cmd))) return;
 
     uint32_t seq = (uint32_t)seq64;
-    if (seq > s_last_cmd_seq) {
+    if (seq != s_last_cmd_seq) {  // a restarted server counts from 1 again
         s_last_cmd_seq = seq;
     } else {
         return;
@@ -209,8 +212,22 @@ static void handle_command_json(const tokos_net_config_t *cfg, const char *env_j
         return;
     }
 
-    ESP_LOGI(TAG, "Executing command seq=%lu: %s", (unsigned long)seq, cmd);
-
+    ESP_LOGI(TAG, "Incoming command seq=%lu (%s) -> running on-demand UNO H_CHECK...", (unsigned long)seq, cmd);
+    if (strcmp(cmd, "ACK_TERMINAL") != 0 && strcmp(cmd, "STOP") != 0) {
+        tokos_state_set_flags(TOKOS_FLAG_HCHECK_RUNNING);
+        bool healthy = printer_interface_run_hcheck("CMD_HCHECK");
+        tokos_state_clear_flags(TOKOS_FLAG_HCHECK_RUNNING);
+        if (!healthy) {
+            tokos_state_mark_uno_lost();
+            tokos_state_set_flags(TOKOS_FLAG_FAULT);
+            ESP_LOGE(TAG, "On-demand H_CHECK failed -> UNHEALTHY/FAULT; rejecting %s", cmd);
+            telemetry_push_now();
+            send_ack_envelope(cfg, command_id, "REJECTED", "NOT_ALLOWED", NULL);
+            return;
+        }
+        tokos_state_clear_flags(TOKOS_FLAG_FAULT);
+        tokos_state_set_flags(TOKOS_FLAG_HCHECK_PASSED | TOKOS_FLAG_UNO_LINK_OK);
+    }
     if (strcmp(cmd, "FULLCHECK") == 0) {
         bool uno_ok = (snap.flags & TOKOS_FLAG_UNO_LINK_OK) != 0;
         char hot_lvl = tokos_eval_thermal_level(uno_ok, snap.hotend_c, snap.hotend_target_c);
@@ -225,9 +242,11 @@ static void handle_command_json(const tokos_net_config_t *cfg, const char *env_j
         send_ack_envelope(cfg, command_id, "DONE", NULL, "{\"confidence\":0,\"shape\":\"U\"}");
     } else if (strcmp(cmd, "PAUSE") == 0) {
         tokos_state_set_flags(TOKOS_FLAG_PAUSED);
+        telemetry_push_now();
         send_ack_envelope(cfg, command_id, "DONE", NULL, NULL);
     } else if (strcmp(cmd, "RESUME") == 0) {
         tokos_state_clear_flags(TOKOS_FLAG_PAUSED);
+        telemetry_push_now();
         send_ack_envelope(cfg, command_id, "DONE", NULL, NULL);
     } else if (strcmp(cmd, "STOP") == 0) {
         gcode_streamer_cancel();
@@ -237,14 +256,17 @@ static void handle_command_json(const tokos_net_config_t *cfg, const char *env_j
         printer_interface_send_line("M107", 100);
         tokos_state_clear_flags(TOKOS_FLAG_JOB_ACCEPTED | TOKOS_FLAG_JOB_STARTED | TOKOS_FLAG_PAUSED);
         tokos_state_set_flags(TOKOS_FLAG_CANCELED);
+        telemetry_push_now();
         send_ack_envelope(cfg, command_id, "DONE", NULL, NULL);
     } else if (strcmp(cmd, "ACK_TERMINAL") == 0) {
         tokos_state_clear_flags(
             TOKOS_FLAG_DONE | TOKOS_FLAG_FAILED | TOKOS_FLAG_CANCELED |
             TOKOS_FLAG_MALFORMED | TOKOS_FLAG_JOB_ACCEPTED | TOKOS_FLAG_JOB_STARTED | TOKOS_FLAG_PAUSED
         );
+        telemetry_push_now();
         send_ack_envelope(cfg, command_id, "DONE", NULL, NULL);
     } else if (strcmp(cmd, "SET_CONFIG") == 0) {
+        telemetry_push_now();
         send_ack_envelope(cfg, command_id, "DONE", NULL, NULL);
     } else if (strcmp(cmd, "PRINT_START") == 0) {
         char job_id[48] = {0};
@@ -253,8 +275,10 @@ static void handle_command_json(const tokos_net_config_t *cfg, const char *env_j
         json_extract_string(env_json, "job_id", job_id, sizeof(job_id));
         json_extract_string(env_json, "file_url", file_url, sizeof(file_url));
         json_extract_int64(env_json, "lines_total", &lines_total);
+        tokos_state_clear_flags(TOKOS_FLAG_DONE | TOKOS_FLAG_FAILED | TOKOS_FLAG_CANCELED);
         if (file_url[0] != '\0' && gcode_streamer_start_job(job_id, file_url, (uint32_t)lines_total)) {
             tokos_state_set_flags(TOKOS_FLAG_JOB_ACCEPTED);
+            telemetry_push_now();
             send_ack_envelope(cfg, command_id, "ACCEPTED", NULL, NULL);
         } else {
             send_ack_envelope(cfg, command_id, "REJECTED", "MALFORMED", NULL);
@@ -264,98 +288,45 @@ static void handle_command_json(const tokos_net_config_t *cfg, const char *env_j
     }
 }
 
-typedef struct {
-    char buf[2048];
-    size_t len;
-} http_resp_buf_t;
-
-static esp_err_t cmd_poll_http_event(esp_http_client_event_t *evt) {
-    http_resp_buf_t *rb = (http_resp_buf_t *)evt->user_data;
-    if (evt->event_id == HTTP_EVENT_ON_HEADER && evt->header_key && evt->header_value) {
-        if (strcasecmp(evt->header_key, "X-Server-Time") == 0) {
-            tokos_state_sync_server_time(strtoll(evt->header_value, NULL, 10));
-        }
-    } else if (evt->event_id == HTTP_EVENT_ON_DATA && rb && evt->data && evt->data_len > 0) {
-        size_t space = sizeof(rb->buf) - 1 - rb->len;
-        size_t copy = (size_t)evt->data_len < space ? (size_t)evt->data_len : space;
-        if (copy > 0) {
-            memcpy(rb->buf + rb->len, evt->data, copy);
-            rb->len += copy;
-            rb->buf[rb->len] = '\0';
-        }
+static esp_err_t push_command_handler(httpd_req_t *req) {
+    char buf[1024];
+    int total = req->content_len;
+    if (total <= 0 || total >= (int)sizeof(buf)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid command payload");
+        return ESP_FAIL;
     }
+    int received = 0;
+    while (received < total) {
+        int r = httpd_req_recv(req, buf + received, total - received);
+        if (r <= 0) {
+            return ESP_FAIL;
+        }
+        received += r;
+    }
+    buf[received] = '\0';
+
+    const tokos_net_config_t *cfg = network_manager_get_config();
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"accepted\":true}");
+    handle_command_json(cfg, buf);
     return ESP_OK;
 }
 
-static void command_poll_task(void *arg) {
-    while (true) {
-        if ((tokos_state_get_flags() & TOKOS_FLAG_WIFI_UP) == 0) {
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            continue;
-        }
-
-        const tokos_net_config_t *cfg = network_manager_get_config();
-        char url[256], auth_hdr[128];
-        snprintf(url, sizeof(url), "%s/device/v1/commands?after=%lu&wait=10",
-                 cfg->server_url, (unsigned long)s_last_cmd_seq);
-        snprintf(auth_hdr, sizeof(auth_hdr), "Bearer %s", cfg->device_key);
-
-        http_resp_buf_t rb = {0};
-        esp_http_client_config_t http_cfg = {
-            .url = url,
-            .method = HTTP_METHOD_GET,
-            .timeout_ms = 13000,
-            .event_handler = cmd_poll_http_event,
-            .user_data = &rb,
-        };
-        esp_http_client_handle_t client = esp_http_client_init(&http_cfg);
-        if (!client) {
-            vTaskDelay(pdMS_TO_TICKS(2000));
-            continue;
-        }
-
-        esp_http_client_set_header(client, "X-Device-Id", cfg->device_id);
-        esp_http_client_set_header(client, "Authorization", auth_hdr);
-
-        esp_err_t err = esp_http_client_perform(client);
-        int status = esp_http_client_get_status_code(client);
-        esp_http_client_cleanup(client);
-
-        if (err == ESP_OK && status == 200 && rb.len > 0) {
-            // Walk each top-level envelope object inside "commands": [ {...}, {...} ]
-            const char *arr = strstr(rb.buf, "\"commands\"");
-            if (arr) {
-                const char *p = strchr(arr, '[');
-                while (p && *p) {
-                    const char *obj_start = strchr(p, '{');
-                    if (!obj_start) break;
-                    int depth = 0;
-                    const char *cur = obj_start;
-                    while (*cur) {
-                        if (*cur == '{') depth++;
-                        else if (*cur == '}') {
-                            depth--;
-                            if (depth == 0) break;
-                        }
-                        cur++;
-                    }
-                    if (depth != 0) break;
-                    size_t obj_len = (size_t)(cur - obj_start + 1);
-                    if (obj_len < 1024) {
-                        char one_env[1024];
-                        memcpy(one_env, obj_start, obj_len);
-                        one_env[obj_len] = '\0';
-                        handle_command_json(cfg, one_env);
-                    }
-                    p = cur + 1;
-                }
-            }
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(2000));
-        }
-    }
-}
-
 void command_client_start(void) {
-    xTaskCreate(command_poll_task, "cmd_poll_task", 8192, NULL, 5, NULL);
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.server_port = 8081;
+    config.stack_size = 8192;
+    httpd_handle_t server = NULL;
+    if (httpd_start(&server, &config) == ESP_OK) {
+        httpd_uri_t cmd_uri = {
+            .uri = "/command",
+            .method = HTTP_POST,
+            .handler = push_command_handler,
+            .user_ctx = NULL,
+        };
+        httpd_register_uri_handler(server, &cmd_uri);
+        ESP_LOGI(TAG, "Listening for non-blocking server command pushes on :8081/command");
+    } else {
+        ESP_LOGE(TAG, "Failed to start push command HTTP server on :8081");
+    }
 }

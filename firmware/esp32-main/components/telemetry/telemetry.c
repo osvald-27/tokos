@@ -4,6 +4,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_http_client.h"
 #include "esp_random.h"
 #include "esp_log.h"
@@ -12,6 +13,7 @@
 
 static const char *TAG = "TELEMETRY";
 static uint32_t s_seq = 0;
+static SemaphoreHandle_t s_push_sem = NULL;
 
 static void generate_uuid_v4(char out[37]) {
     uint8_t b[16];
@@ -53,14 +55,25 @@ static int post_telemetry_snapshot(const tokos_net_config_t *cfg, const tokos_sn
     const char *cam_state = !snap->cam_fitted ? "not_fitted"
                           : ((snap->flags & TOKOS_FLAG_CAM_LINK_OK) ? "ok" : "lost");
 
+    char hot_t_str[16], bed_t_str[16], fan_r_str[16];
+    if (uno_ok) {
+        snprintf(hot_t_str, sizeof(hot_t_str), "%.2f", (double)snap->hotend_c);
+        snprintf(bed_t_str, sizeof(bed_t_str), "%.2f", (double)snap->bed_c);
+        snprintf(fan_r_str, sizeof(fan_r_str), "%.0f", (double)snap->fan_rpm);
+    } else {
+        strcpy(hot_t_str, "null");
+        strcpy(bed_t_str, "null");
+        strcpy(fan_r_str, "null");
+    }
+
     int len = snprintf(
         body, sizeof(body),
         "{\"schema_version\":1,\"device_id\":\"%s\",\"msg_id\":\"%s\","
         "\"seq\":%lu,\"ts\":%lld,\"time_synced\":%s,\"type\":\"telemetry\","
         "\"payload\":{\"flags\":%u,"
-        "\"hotend\":{\"level\":\"%c\",\"temp_c\":%.2f,\"target_c\":%.2f},"
-        "\"bed\":{\"level\":\"%c\",\"temp_c\":%.2f,\"target_c\":%.2f},"
-        "\"fan\":{\"level\":\"%c\",\"rpm\":%.0f,\"commanded_pwm\":%.3f},"
+        "\"hotend\":{\"level\":\"%c\",\"temp_c\":%s,\"target_c\":%.2f},"
+        "\"bed\":{\"level\":\"%c\",\"temp_c\":%s,\"target_c\":%.2f},"
+        "\"fan\":{\"level\":\"%c\",\"rpm\":%s,\"commanded_pwm\":%.3f},"
         "\"cam_state\":\"%s\",\"uptime_s\":%lu,\"wifi_rssi_dbm\":%d}}",
         cfg->device_id,
         msg_id,
@@ -68,9 +81,9 @@ static int post_telemetry_snapshot(const tokos_net_config_t *cfg, const tokos_sn
         (long long)snap->timestamp_ms,
         snap->time_synced ? "true" : "false",
         (unsigned int)snap->flags,
-        hot_lvl, (double)snap->hotend_c, (double)snap->hotend_target_c,
-        bed_lvl, (double)snap->bed_c, (double)snap->bed_target_c,
-        fan_lvl, (double)snap->fan_rpm, (double)snap->fan_commanded_pwm,
+        hot_lvl, hot_t_str, (double)snap->hotend_target_c,
+        bed_lvl, bed_t_str, (double)snap->bed_target_c,
+        fan_lvl, fan_r_str, (double)snap->fan_commanded_pwm,
         cam_state,
         (unsigned long)snap->uptime_s,
         snap->wifi_rssi_dbm
@@ -105,6 +118,12 @@ static int post_telemetry_snapshot(const tokos_net_config_t *cfg, const tokos_sn
     return status;
 }
 
+void telemetry_push_now(void) {
+    if (s_push_sem) {
+        xSemaphoreGive(s_push_sem);
+    }
+}
+
 static void telemetry_task(void *arg) {
     uint32_t backoff_ms = 2000;
 
@@ -122,12 +141,21 @@ static void telemetry_task(void *arg) {
         int http_status = post_telemetry_snapshot(cfg, &snap, next_seq);
 
         if (http_status == 200) {
+            bool was_cloud = (tokos_state_get_flags() & TOKOS_FLAG_CLOUD_OK) != 0;
             s_seq = next_seq;
             backoff_ms = 2000;
             tokos_state_set_flags(TOKOS_FLAG_CLOUD_OK);
-            ESP_LOGI(TAG, "Published telemetry seq=%lu (status=%s)",
-                     (unsigned long)s_seq, tokos_status_str(tokos_compute_status(snap.flags)));
-            vTaskDelay(pdMS_TO_TICKS(2000));
+            if (!was_cloud) {
+                ESP_LOGI(TAG, "Registered with Tokos server at %s (status=%s)",
+                         cfg->server_url, tokos_status_str(tokos_compute_status(snap.flags)));
+            }
+            bool busy = (snap.flags & (TOKOS_FLAG_JOB_ACCEPTED | TOKOS_FLAG_JOB_STARTED)) != 0;
+            uint32_t wait_ms = busy ? 2000 : 5000;
+            if (s_push_sem) {
+                xSemaphoreTake(s_push_sem, pdMS_TO_TICKS(wait_ms));
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(wait_ms));
+            }
         } else if (http_status == 401) {
             tokos_state_clear_flags(TOKOS_FLAG_CLOUD_OK);
             ESP_LOGW(TAG, "Server rejected device key (401); retrying in 60s");
@@ -146,5 +174,6 @@ static void telemetry_task(void *arg) {
 }
 
 void telemetry_publisher_start(void) {
+    s_push_sem = xSemaphoreCreateBinary();
     xTaskCreate(telemetry_task, "telemetry_task", 6144, NULL, 4, NULL);
 }

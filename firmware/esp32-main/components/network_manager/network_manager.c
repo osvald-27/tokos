@@ -7,9 +7,9 @@
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_netif.h"
-#include "esp_http_client.h"
 #include "esp_log.h"
 #include "tokos_state.h"
+#include "telemetry.h"
 
 static const char *TAG = "NET_MGR";
 static tokos_net_config_t s_cfg;
@@ -19,16 +19,6 @@ static uint32_t s_backoff_ms = 1000;
 
 const tokos_net_config_t *network_manager_get_config(void) {
     return &s_cfg;
-}
-
-static esp_err_t healthz_http_event(esp_http_client_event_t *evt) {
-    if (evt->event_id == HTTP_EVENT_ON_HEADER && evt->header_key && evt->header_value) {
-        if (strcasecmp(evt->header_key, "X-Server-Time") == 0) {
-            int64_t ts = strtoll(evt->header_value, NULL, 10);
-            tokos_state_sync_server_time(ts);
-        }
-    }
-    return ESP_OK;
 }
 
 static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data) {
@@ -47,30 +37,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_backoff_ms = 1000;
         tokos_state_set_flags(TOKOS_FLAG_WIFI_UP);
         ESP_LOGI(TAG, "Wi-Fi connected! IP: " IPSTR, IP2STR(&ev->ip_info.ip));
-    }
-}
-
-static void probe_healthz(void) {
-    char url[192];
-    snprintf(url, sizeof(url), "%s/healthz", s_cfg.server_url);
-
-    esp_http_client_config_t http_cfg = {
-        .url = url,
-        .method = HTTP_METHOD_GET,
-        .timeout_ms = 3000,
-        .event_handler = healthz_http_event,
-    };
-    esp_http_client_handle_t client = esp_http_client_init(&http_cfg);
-    if (!client) return;
-
-    esp_err_t err = esp_http_client_perform(client);
-    int status = esp_http_client_get_status_code(client);
-    esp_http_client_cleanup(client);
-
-    if (err == ESP_OK && status == 200) {
-        tokos_state_set_flags(TOKOS_FLAG_CLOUD_OK);
-    } else {
-        tokos_state_clear_flags(TOKOS_FLAG_CLOUD_OK);
+        telemetry_push_now();
     }
 }
 
@@ -86,16 +53,7 @@ static void network_supervisor_task(void *arg) {
             esp_wifi_connect();
             continue;
         }
-
-        if (s_wifi_connected) {
-            wifi_ap_record_t ap_info;
-            if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
-                tokos_state_set_wifi_rssi(ap_info.rssi);
-            }
-            probe_healthz();
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
 
@@ -120,5 +78,5 @@ void network_manager_start(const tokos_net_config_t *cfg) {
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    xTaskCreate(network_supervisor_task, "net_supervisor", 4096, NULL, 4, NULL);
+    xTaskCreate(network_supervisor_task, "net_supervisor", 3072, NULL, 4, NULL);
 }

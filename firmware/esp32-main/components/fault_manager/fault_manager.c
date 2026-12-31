@@ -122,7 +122,8 @@ static void fault_supervisor_task(void *arg) {
         } else if (was_uno_connected && !reported_uno_lost) {
             reported_uno_lost = true;
             fault_manager_raise("uno_link", "CRITICAL", "UNO_LINK_LOST",
-                                "UNO stopped responding to M105 polling", true);
+                                "UNO stopped responding to M105 polling", false);
+            tokos_state_set_flags(TOKOS_FLAG_FAULT);
         }
 
         if (uno_ok && snap.hotend_c > 275.0f && !reported_hotend_max) {

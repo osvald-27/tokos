@@ -41,7 +41,7 @@ class Firmware {
   enum DeferKind : uint8_t { kNone = 0, kHeatHotend, kHeatBed, kPlannerIdle, kPlannerSlot };
 
   static const uint8_t kLineMax = 64;
-  static const uint8_t kQueueLine = 48;
+  static const uint8_t kQueueLine = 40;
   static const uint8_t kQueueDepth = 2;
 
   struct Channel {

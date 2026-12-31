@@ -208,6 +208,19 @@ static void uno_supervisor_task(void *arg) {
         if (!s_line_in_flight && (flags & (TOKOS_FLAG_JOB_ACCEPTED | TOKOS_FLAG_JOB_STARTED))) {
             printer_interface_send_line("M105", 100);
             vTaskDelay(pdMS_TO_TICKS(1500));
+        } else if (flags & TOKOS_FLAG_FAULT) {
+            // Keep asking, so a late or reset UNO recovers without pressing EN.
+            if (printer_interface_run_hcheck("RECOVERY")) {
+                tokos_snapshot_t snap;
+                tokos_state_get_snapshot(&snap);
+                if (!snap.uno_halted) {
+                    tokos_state_clear_flags(TOKOS_FLAG_FAULT);
+                    tokos_state_set_flags(TOKOS_FLAG_HCHECK_PASSED | TOKOS_FLAG_UNO_LINK_OK);
+                    ESP_LOGI(TAG, "UNO is healthy again -> IDLE");
+                    telemetry_push_now();
+                }
+            }
+            vTaskDelay(pdMS_TO_TICKS(3000));
         } else {
             vTaskDelay(pdMS_TO_TICKS(300));
         }

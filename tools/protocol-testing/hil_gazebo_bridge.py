@@ -1,23 +1,15 @@
-"""Experimental Sprint 2.5 USB-UART <-> Gazebo + Live Sensor Override Bridge.
+"""Experimental Sprint 2.5 USB-UART <-> Gazebo + Live Slider Control Panel.
 
-Talks to the physical Arduino UNO over USB (/dev/ttyACM0 at 9600 real baud):
-  - Sends `S <seq> <hotend_c> <bed_c> <fan_rpm> <ambient_c>*<chk>` at 10 Hz
-  - Reads `A <seq> <hot_duty> <bed_duty> <fan_pwm> <state>*<chk>` to drive thermal physics
-  - Reads `P <x_mm> <y_mm> <z_mm>*<chk>` to move Gazebo printer joints in real time
-  - Exposes an interactive CLI + HTTP override API (port 8090) so you can change
-    sensor values or inject faults on the fly and observe UNO PID & safety halts.
-
-Usage:
-    python3 tools/protocol-testing/hil_gazebo_bridge.py --port /dev/ttyACM0 --baud 9600
-    python3 tools/protocol-testing/hil_gazebo_bridge.py --port /dev/ttyACM0 --gazebo
+Open http://<laptop-ip>:8090 on your laptop or phone browser for real-time sliders
+(Hotend 0-260 C, Bed 0-120 C, Fan 0-6000 RPM, Fault triggers) and live X/Y/Z toolpath view.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -36,8 +28,123 @@ from controller_emulator.plant_link import format_sensor_frame, parse_output_fra
 from controller_emulator.uno_protocol import xor_checksum
 from printer_plant.models import Fan, ThermalParams, ThermalZone
 
+SLIDER_HTML = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tokos HIL Plant & Gazebo Control</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background:#0b1120; color:#f1f5f9; margin:0; padding:16px; }
+  .wrap { max-width:560px; margin:0 auto; }
+  h1 { font-size:1.25rem; margin:0 0 12px; display:flex; justify-content:space-between; align-items:center; }
+  .pill { padding:4px 10px; border-radius:999px; font-size:0.8rem; background:#1e293b; border:1px solid #334155; }
+  .card { background:#1e293b; border:1px solid #334155; border-radius:12px; padding:14px; margin-bottom:14px; }
+  .row { margin-bottom:14px; }
+  .row-hdr { display:flex; justify-content:space-between; font-size:0.9rem; margin-bottom:4px; }
+  input[type=range] { width:100%; accent-color:#3b82f6; height:28px; }
+  .btns { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  button { padding:10px; border-radius:8px; border:1px solid #475569; background:#334155; color:#f8fafc; font-weight:600; cursor:pointer; }
+  button.ok { background:#16a34a; border-color:#16a34a; }
+  button.bad { background:#dc2626; border-color:#dc2626; }
+  canvas { width:100%; height:220px; background:#0f172a; border-radius:8px; border:1px solid #334155; display:block; }
+  .muted { color:#94a3b8; font-size:0.8rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>UNO Plant & Gazebo Twin <span class="pill" id="unoSt">UNO: --</span></h1>
+
+  <div class="card">
+    <div class="row">
+      <div class="row-hdr"><span>Hotend Sensor Override (0 - 260 °C)</span><strong id="hotLbl">Physics Auto</strong></div>
+      <input type="range" id="hotSl" min="0" max="260" step="1" value="25" oninput="setOv('hotend_c', Number(this.value))">
+    </div>
+    <div class="row">
+      <div class="row-hdr"><span>Bed Sensor Override (0 - 120 °C)</span><strong id="bedLbl">Physics Auto</strong></div>
+      <input type="range" id="bedSl" min="0" max="120" step="1" value="25" oninput="setOv('bed_c', Number(this.value))">
+    </div>
+    <div class="row" style="margin-bottom:8px;">
+      <div class="row-hdr"><span>Fan Tach Override (0 - 6000 RPM)</span><strong id="fanLbl">Physics Auto</strong></div>
+      <input type="range" id="fanSl" min="0" max="6000" step="100" value="0" oninput="setOv('fan_rpm', Number(this.value))">
+    </div>
+    <div class="btns">
+      <button class="ok" onclick="setOv('clear', true)">Physics Auto</button>
+      <button class="bad" onclick="setOv('thermistor_open', true)">Open Thermistor</button>
+      <button class="bad" onclick="setOv('thermistor_short', true)">Short (MAXTEMP)</button>
+      <button onclick="setOv('reset', true)" style="grid-column:1/-1">Reset UNO after a fault</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row-hdr"><span>Live Gazebo Toolhead Position (220 x 220 mm Bed)</span><strong id="xyzLbl">X:0 Y:0 Z:0</strong></div>
+    <canvas id="bedCanvas" width="440" height="220"></canvas>
+    <div class="muted" id="dutyLbl" style="margin-top:6px;">PID Duties -> Hotend: 0% | Bed: 0% | Fan: 0%</div>
+  </div>
+</div>
+<script>
+const trail = [];
+async function setOv(key, val) {
+  const body = {};
+  body[key] = val;
+  await fetch('/override', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  poll();
+}
+function drawBed(pos) {
+  const c = document.getElementById('bedCanvas');
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.strokeStyle = '#1e293b';
+  for (let i = 0; i <= 220; i += 20) {
+    const x = (i / 220) * c.width;
+    const y = c.height - (i / 220) * c.height;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, c.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(c.width, y); ctx.stroke();
+  }
+  if (trail.length > 1) {
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    trail.forEach((p, idx) => {
+      const px = (p[0] / 220) * c.width;
+      const py = c.height - (p[1] / 220) * c.height;
+      if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+  const hx = (pos[0] / 220) * c.width;
+  const hy = c.height - (pos[1] / 220) * c.height;
+  ctx.fillStyle = '#f97316';
+  ctx.beginPath(); ctx.arc(hx, hy, 6, 0, Math.PI * 2); ctx.fill();
+}
+async function poll() {
+  try {
+    const r = await fetch('/status');
+    const d = await r.json();
+    document.getElementById('unoSt').textContent = `UNO: ${d.uno_state === 'H' ? 'HALTED' : 'RUN'} (seq ${d.seq})`;
+    const ov = d.overrides;
+    document.getElementById('hotLbl').textContent = ov.thermistor_open ? 'OPEN (nan)' : (ov.thermistor_short ? 'SHORT (1000°C)' : (ov.hotend_c !== null ? `${ov.hotend_c}°C (Manual)` : `${d.plant.hotend_c}°C (Physics)`));
+    document.getElementById('bedLbl').textContent = ov.bed_c !== null ? `${ov.bed_c}°C (Manual)` : `${d.plant.bed_c}°C (Physics)`;
+    document.getElementById('fanLbl').textContent = ov.fan_rpm !== null ? `${ov.fan_rpm} RPM (Manual)` : `${d.plant.fan_rpm} RPM (Physics)`;
+    document.getElementById('dutyLbl').textContent = `PID Duties -> Hotend: ${Math.round(d.plant.hotend_duty*100)}% | Bed: ${Math.round(d.plant.bed_duty*100)}% | Fan: ${Math.round(d.plant.fan_pwm*100)}%`;
+    const pos = d.position_mm;
+    document.getElementById('xyzLbl').textContent = `X:${pos[0].toFixed(1)} Y:${pos[1].toFixed(1)} Z:${pos[2].toFixed(2)}`;
+    if (!trail.length || trail[trail.length-1][0] !== pos[0] || trail[trail.length-1][1] !== pos[1]) {
+      trail.push(pos);
+      if (trail.length > 300) trail.shift();
+    }
+    drawBed(pos);
+  } catch (e) {}
+}
+setInterval(poll, 400);
+poll();
+</script>
+</body>
+</html>
+"""
+
 def parse_position_frame(raw: str) -> tuple[float, float, float] | None:
-    """Parse `P <x_mm> <y_mm> <z_mm>*<checksum>`."""
     text = raw.strip()
     if not text or "*" not in text:
         return None
@@ -61,17 +168,40 @@ class OverrideState:
     thermistor_open: bool = False
     thermistor_short: bool = False
 
+def laptop_ip() -> str:
+    """The address this laptop has right now, so nothing old is ever printed."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
 class GazeboJointSink:
-    """Publishes target joint positions (metres) to Gazebo Transport without blocking."""
+    """Publishes target joint positions (metres) to native Gazebo or running Docker Gazebo."""
 
     def __init__(self, enabled: bool = False) -> None:
-        self.enabled = enabled and (shutil.which("gz") is not None)
+        self.mode = "off"
+        self.container: str | None = None
+        if enabled:
+            if shutil.which("gz") is not None:
+                self.mode = "native"
+            elif shutil.which("docker") is not None:
+                res = subprocess.run(
+                    ["docker", "ps", "--format", "{{.Names}}"],
+                    capture_output=True, text=True, check=False,
+                )
+                for name in res.stdout.splitlines():
+                    if "sim" in name or "gazebo" in name or "tokos" in name:
+                        self.mode = "docker"
+                        self.container = name.strip()
+                        break
+        self.enabled = self.mode != "off"
         self.last_joints_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self._lock = threading.Lock()
         self._dirty = False
         if self.enabled:
-            t = threading.Thread(target=self._worker, daemon=True)
-            t.start()
+            threading.Thread(target=self._worker, daemon=True).start()
 
     def update_mm(self, x_mm: float, y_mm: float, z_mm: float) -> tuple[float, float, float]:
         joints = mm_to_joint_m(x_mm, y_mm, z_mm)
@@ -90,17 +220,17 @@ class GazeboJointSink:
                 joints = self.last_joints_m
                 self._dirty = False
             for topic, val in zip(topics, joints):
-                subprocess.run(
-                    ["gz", "topic", "-t", topic, "-m", "gz.msgs.Double", "-p", f"data: {val:.5f}"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=1.0,
-                    check=False,
-                )
+                cmd = ["gz", "topic", "-t", topic, "-m", "gz.msgs.Double", "-p", f"data: {val:.5f}"]
+                if self.mode == "docker" and self.container:
+                    # gz is only on PATH inside the container after ROS is sourced
+                    cmd = ["docker", "exec", self.container, "bash", "-c",
+                           'source /opt/ros/jazzy/setup.bash && exec "$@"', "gz"] + cmd
+                try:
+                    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3.0, check=False)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass  # a slow Gazebo must not stop the updates for good
 
 class HilGazeboSession:
-    """Closed-loop plant + live sensor override + Gazebo position bridge state."""
-
     def __init__(
         self,
         joint_sink: GazeboJointSink | None = None,
@@ -115,6 +245,7 @@ class HilGazeboSession:
         self.lock = threading.Lock()
 
         self.seq = 0
+        self.reset_requested = False
         self.uno_state = "R"
         self.last_hot_duty = 0.0
         self.last_bed_duty = 0.0
@@ -147,7 +278,7 @@ class HilGazeboSession:
 
     def handle_uno_line(self, raw: str) -> None:
         line = raw.strip()
-        if not line:
+        if not line or line == "echo:busy: processing":
             return
         with self.lock:
             self.last_uno_line = line
@@ -169,6 +300,7 @@ class HilGazeboSession:
             with self.lock:
                 self.last_pos_mm = pos
             self.joint_sink.update_mm(*pos)
+            self.on_log(f"[move] X={pos[0]:.2f} Y={pos[1]:.2f} Z={pos[2]:.2f}")
             return
 
         self.on_log(f"[uno] {line}")
@@ -177,6 +309,8 @@ class HilGazeboSession:
         with self.lock:
             ov = self.overrides
             if "hotend_c" in doc:
+                ov.thermistor_open = False
+                ov.thermistor_short = False
                 ov.hotend_c = None if doc["hotend_c"] is None else float(doc["hotend_c"])
             if "bed_c" in doc:
                 ov.bed_c = None if doc["bed_c"] is None else float(doc["bed_c"])
@@ -190,7 +324,9 @@ class HilGazeboSession:
                 ov.thermistor_short = bool(doc["thermistor_short"])
             if "heater_stuck_on" in doc:
                 self.hot.heater_stuck_on = bool(doc["heater_stuck_on"])
-            if doc.get("clear"):
+            if doc.get("reset"):
+                self.reset_requested = True
+            if doc.get("clear") or doc.get("reset"):
                 self.overrides = OverrideState()
                 self.hot.heater_stuck_on = False
             return self.status_snapshot()
@@ -223,16 +359,20 @@ class _OverrideHttpHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         pass
 
-    def _send_json(self, code: int, body: dict[str, Any]) -> None:
-        raw = json.dumps(body).encode("utf-8")
+    def _send_bytes(self, code: int, ctype: str, raw: bytes) -> None:
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
 
+    def _send_json(self, code: int, body: dict[str, Any]) -> None:
+        self._send_bytes(code, "application/json", json.dumps(body).encode("utf-8"))
+
     def do_GET(self) -> None:
-        if self.path == "/status":
+        if self.path == "/":
+            self._send_bytes(200, "text/html; charset=utf-8", SLIDER_HTML.encode("utf-8"))
+        elif self.path == "/status":
             with self.server.session.lock:  # type: ignore[attr-defined]
                 snap = self.server.session.status_snapshot()  # type: ignore[attr-defined]
             self._send_json(200, snap)
@@ -248,68 +388,13 @@ class _OverrideHttpHandler(BaseHTTPRequestHandler):
         snap = self.server.session.apply_override_dict(doc)  # type: ignore[attr-defined]
         self._send_json(200, snap)
 
-def _cli_loop(session: HilGazeboSession, stop_event: threading.Event) -> None:
-    print("Live Sensor Override CLI (type 'help' for commands):")
-    while not stop_event.is_set():
-        try:
-            raw = input("hil-sim> ").strip()
-        except (EOFError, KeyboardInterrupt):
-            stop_event.set()
-            return
-        if not raw:
-            continue
-        parts = raw.split()
-        cmd = parts[0].lower()
-        if cmd in ("quit", "exit", "q"):
-            stop_event.set()
-            return
-        if cmd == "help":
-            print(
-                "  hotend <temp_c|auto>   override hotend thermistor reading (or return to physics)\n"
-                "  bed <temp_c|auto>      override bed thermistor reading (or return to physics)\n"
-                "  fan <rpm|auto>         override fan tach RPM (e.g. 'fan 0' for stall)\n"
-                "  open                   simulate open-circuit hotend thermistor (nan)\n"
-                "  short                  simulate shorted hotend thermistor (1000C -> MAXTEMP)\n"
-                "  stuck <on|off>         force hotend heater stuck ON in simulated plant\n"
-                "  clear                  clear all overrides and return to physics\n"
-                "  status                 print current plant temps, duties, and XYZ position"
-            )
-            continue
-        if cmd == "status":
-            with session.lock:
-                print(json.dumps(session.status_snapshot(), indent=2))
-            continue
-        if cmd == "clear":
-            session.apply_override_dict({"clear": True})
-            print("Cleared all sensor/fault overrides.")
-            continue
-        if cmd == "open":
-            session.apply_override_dict({"thermistor_open": True})
-            print("Injected THERMISTOR_OPEN (hotend -> nan)")
-            continue
-        if cmd == "short":
-            session.apply_override_dict({"thermistor_short": True})
-            print("Injected THERMISTOR_SHORT (hotend -> 1000.0C)")
-            continue
-        if cmd == "stuck" and len(parts) == 2:
-            session.apply_override_dict({"heater_stuck_on": parts[1].lower() == "on"})
-            print(f"Set heater_stuck_on={parts[1].lower() == 'on'}")
-            continue
-        if cmd in ("hotend", "bed", "fan") and len(parts) == 2:
-            key = {"hotend": "hotend_c", "bed": "bed_c", "fan": "fan_rpm"}[cmd]
-            val = None if parts[1].lower() == "auto" else float(parts[1])
-            session.apply_override_dict({key: val})
-            print(f"Set {key}={val}")
-            continue
-        print("Unknown command. Type 'help'.")
-
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Tokos Sprint 2.5 USB-UART <-> Gazebo & Live Sensor Bridge")
+    parser = argparse.ArgumentParser(description="Tokos Sprint 2.5 USB-UART <-> Gazebo & Live Slider Control Panel")
     parser.add_argument("--port", default="/dev/ttyACM0", help="UNO USB serial device (default /dev/ttyACM0)")
-    parser.add_argument("--baud", type=int, default=9600, help="USB baud rate (default 9600 real baud)")
-    parser.add_argument("--hz", type=float, default=10.0, help="Sensor update rate in Hz (default 10)")
+    parser.add_argument("--baud", type=int, default=9600, help="USB baud rate (default 9600)")
+    parser.add_argument("--hz", type=float, default=5.0, help="Sensor update rate in Hz (default 5)")
     parser.add_argument("--gazebo", action="store_true", help="Publish X/Y/Z joint commands to Gazebo")
-    parser.add_argument("--http-port", type=int, default=8090, help="Local HTTP override port (default 8090)")
+    parser.add_argument("--http-port", type=int, default=8090, help="Slider Web UI port (default 8090)")
     args = parser.parse_args()
 
     import serial  # pyserial
@@ -322,24 +407,25 @@ def main() -> None:
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
     ser = serial.Serial(args.port, baudrate=args.baud, timeout=0.02)
-    print(f"Connected to UNO on {args.port} @ {args.baud} baud (Gazebo={sink.enabled}, Override HTTP=:{args.http_port})")
-
-    stop_event = threading.Event()
-    if sys.stdin.isatty():
-        threading.Thread(target=_cli_loop, args=(session, stop_event), daemon=True).start()
+    print(f"Connected to UNO on {args.port} @ {args.baud} baud (Gazebo={sink.mode})")
+    print(f"Open Slider & Live Gazebo Visualizer at: http://{laptop_ip()}:{args.http_port}")
 
     dt = 1.0 / max(1.0, args.hz)
     rx_buf = b""
     next_tick = time.monotonic()
 
     try:
-        while not stop_event.is_set():
+        while True:
             chunk = ser.read(256)
             if chunk:
                 rx_buf += chunk
                 while b"\n" in rx_buf:
                     raw_line, rx_buf = rx_buf.split(b"\n", 1)
                     session.handle_uno_line(raw_line.decode("ascii", errors="replace"))
+
+            if session.reset_requested:
+                session.reset_requested = False
+                ser.write(b"M999\n")
 
             now = time.monotonic()
             if now >= next_tick:
