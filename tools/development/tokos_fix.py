@@ -129,7 +129,7 @@ def fix_esp32(baud):
 
 
 def fix_server_ip():
-    ip = laptop_ip()
+    ip = socket.gethostname() + ".local"
     if not ip or not os.path.exists(SECRETS):
         print("Check TOKOS_SERVER_URL in %s yourself." % SECRETS)
         return "<laptop-ip>"
