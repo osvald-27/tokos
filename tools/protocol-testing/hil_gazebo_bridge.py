@@ -137,7 +137,7 @@ async function poll() {
   try {
     const r = await fetch('/status');
     const d = await r.json();
-    document.getElementById('unoSt').textContent = `UNO: ${d.uno_state === 'H' ? 'HALTED' : 'RUN'} (seq ${d.seq})`;
+    document.getElementById('unoSt').textContent = `UNO: ${d.uno_state === 'S' ? 'NOT ANSWERING' : (d.uno_state === 'H' ? 'HALTED' : 'RUN')} (seq ${d.seq})`;
     const ov = d.overrides;
     document.getElementById('hotLbl').textContent = ov.thermistor_open ? 'OPEN (nan)' : (ov.thermistor_short ? 'SHORT (1000°C)' : (ov.hotend_c !== null ? `${ov.hotend_c}°C (Manual)` : `${d.plant.hotend_c}°C (Physics)`));
     document.getElementById('bedLbl').textContent = ov.bed_c !== null ? `${ov.bed_c}°C (Manual)` : `${d.plant.bed_c}°C (Physics)`;
@@ -267,6 +267,7 @@ class HilGazeboSession:
 
         self.seq = 0
         self.reset_requested = False
+        self.heard_at = time.monotonic()   # last time the UNO answered
         self.gcode: list[str] = []   # lines typed on the web page, sent over USB
         self.waiting_ok = False
         self.uno_state = "R"
@@ -278,6 +279,15 @@ class HilGazeboSession:
 
     def step_and_build_sensor_frame(self, dt: float) -> str:
         with self.lock:
+            if time.monotonic() - self.heard_at > 3.0:
+                # a silent UNO cannot be driving heaters, so let the model cool
+                if self.uno_state != "S":
+                    print("[bridge] WARNING: the UNO stopped answering. Press Reset on the slider page.")
+                self.uno_state = "S"
+                self.last_hot_duty = self.last_bed_duty = self.last_fan_pwm = 0.0
+                self.hot.set_duty(0.0)
+                self.bed.set_duty(0.0)
+                self.fan.set_pwm(0.0)
             rpm = self.fan.step(dt)
             self.hot.set_airflow(rpm, self.fan.params.rpm_max)
             self.hot.step(dt)
@@ -313,6 +323,7 @@ class HilGazeboSession:
         out = parse_output_frame(line)
         if out is not None:
             with self.lock:
+                self.heard_at = time.monotonic()
                 self.uno_state = out.state
                 self.last_hot_duty = out.hotend_duty
                 self.last_bed_duty = out.bed_duty
@@ -461,7 +472,11 @@ def main() -> None:
 
             if session.reset_requested:
                 session.reset_requested = False
-                ser.write(b"M999\n")
+                ser.dtr = False          # real hardware reset, works even if frozen
+                time.sleep(0.2)
+                ser.dtr = True
+                time.sleep(1.5)
+                session.heard_at = time.monotonic()
 
             if session.gcode and not session.waiting_ok:
                 g = session.gcode.pop(0)
