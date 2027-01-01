@@ -126,6 +126,6 @@ void loop() {
     firmware.feed_sensors(read_ntc_celsius(PIN_THERM_HOTEND), read_ntc_celsius(PIN_THERM_BED), 0.0f, 25.0f);
   }
 #endif
-
+http://10.45.243.193:8090/
   firmware.poll();
 }
